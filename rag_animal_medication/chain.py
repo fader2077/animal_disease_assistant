@@ -15,11 +15,9 @@ import re
 import os
 from typing import Dict, List, Tuple, Optional
 from langchain_community.vectorstores import FAISS
-from langchain_community.embeddings import OllamaEmbeddings
-from langchain_community.llms import Ollama
-from langchain.prompts import PromptTemplate
-from langchain.chains import RetrievalQA
-from langchain.schema import Document
+from langchain_ollama import OllamaEmbeddings, OllamaLLM
+from langchain_core.prompts import PromptTemplate
+from langchain_core.documents import Document
 
 # 設定路徑
 FAISS_INDEX_PATH = "faiss_index"
@@ -86,6 +84,32 @@ PROMPT_TEMPLATE = """[INST]
 {question}
 [/INST]"""
 
+class RAGChain:
+    """
+    LCEL 封裝的 RAG 查詢鏈。
+    提供與舊 RetrievalQA 相容的 .retriever 屬性與 .invoke() 介面。
+    """
+    def __init__(self, db, llm, prompt: PromptTemplate, retrieval_k: int):
+        self.retriever = db.as_retriever(
+            search_type="similarity",
+            search_kwargs={"k": retrieval_k}
+        )
+        self.llm = llm
+        self.prompt = prompt
+
+    def invoke(self, inputs: dict) -> dict:
+        """與 RetrievalQA 相同的輸入/輸出介面。"""
+        question = inputs.get("query") or inputs.get("question", "")
+        docs = self.retriever.invoke(question)
+        context = "\n\n".join(doc.page_content for doc in docs)
+        prompt_text = self.prompt.format(context=context, question=question)
+        answer = self.llm.invoke(prompt_text)
+        return {
+            "result": answer,
+            "source_documents": docs,
+        }
+
+
 def load_rag_chain(
     model_name: str = "deepseek-r1:8b-llama-distill-q4_K_M",
     temperature: float = 0.7,
@@ -93,22 +117,22 @@ def load_rag_chain(
     custom_prompt: str = None,
     enable_reranker: bool = False,
     rerank_top_k: int = 3
-):
-    """載入並初始化 RAG Chain（支援自訂參數）
+) -> "RAGChain":
+    """載入並初始化 RAG Chain（使用 LCEL，支援自訂參數）
     
     Args:
         model_name: Ollama LLM 模型名稱
         temperature: LLM 溫度參數 (0.0-1.0)
-        retrieval_k: 檢索文件數量（如果啟用 Reranker，建議設為 10）
+        retrieval_k: 檢索文件數量
         custom_prompt: 自訂提示詞模板（可選）
-        enable_reranker: 是否啟用 Reranker 重排序
-        rerank_top_k: Reranker 返回的 Top-K 文件數（預設 3）
+        enable_reranker: 保留參數，目前由 query_with_stats 控制
+        rerank_top_k: 保留參數
     
     Returns:
-        qa_chain: RetrievalQA chain 物件
+        RAGChain instance
     """
     
-    print("🔄 載入 RAG Chain...")
+    print("🔄 載入 RAG Chain (LCEL)...")
     
     # Step 1: 初始化 Embeddings
     print("   📊 初始化嵌入模型...")
@@ -122,14 +146,14 @@ def load_rag_chain(
         allow_dangerous_deserialization=True
     )
     
-    # Step 3: 初始化 LLM（使用傳入的參數）
+    # Step 3: 初始化 LLM
     print(f"   🤖 初始化 Ollama LLM ({model_name}, temp={temperature})...")
-    llm = Ollama(
+    llm = OllamaLLM(
         model=model_name,
         temperature=temperature
     )
     
-    # Step 4: 建立提示詞模板（支援自訂）
+    # Step 4: 建立提示詞模板
     print("   📝 建立提示詞模板...")
     template = custom_prompt if custom_prompt else PROMPT_TEMPLATE
     prompt = PromptTemplate(
@@ -137,18 +161,9 @@ def load_rag_chain(
         input_variables=["context", "question"]
     )
     
-    # Step 5: 建立 RetrievalQA Chain（使用自訂 k 值）
-    print(f"   ⛓️ 建立 RetrievalQA Chain (k={retrieval_k})...")
-    qa_chain = RetrievalQA.from_chain_type(
-        llm=llm,
-        chain_type="stuff",
-        retriever=db.as_retriever(
-            search_type="similarity",
-            search_kwargs={"k": retrieval_k}
-        ),
-        return_source_documents=True,
-        chain_type_kwargs={"prompt": prompt}
-    )
+    # Step 5: 建立 RAGChain
+    print(f"   ⛓️ 建立 RAGChain (k={retrieval_k})...")
+    qa_chain = RAGChain(db, llm, prompt, retrieval_k)
     
     print("✅ RAG Chain 載入完成！\n")
     return qa_chain
@@ -199,18 +214,15 @@ def query_with_stats(
     # 記錄 LLM 生成開始時間
     llm_start = time.time()
     
-    # 執行查詢（使用重排序後的文件）
+    # 執行查詢（統一透過 RAGChain 介面）
     if enable_reranker:
-        # 手動構建上下文並查詢 LLM
+        # 重排序後手動構建上下文並呼叫 LLM
         context = "\n\n".join([doc.page_content for doc in docs])
-        # 使用 replace 而非 format，避免 context 中的 {} 造成錯誤
         prompt_text = PROMPT_TEMPLATE.replace("{context}", context).replace("{question}", question)
-        
-        llm = qa_chain.combine_documents_chain.llm_chain.llm
-        answer = llm.invoke(prompt_text)
+        answer = qa_chain.llm.invoke(prompt_text)
         source_docs = docs
     else:
-        # 使用標準 RAG chain
+        # 使用標準 RAGChain
         response = qa_chain.invoke({"query": question})
         answer = response['result']
         source_docs = response['source_documents']

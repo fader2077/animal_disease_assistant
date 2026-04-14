@@ -31,7 +31,7 @@ EMBEDDING_MODEL = "nomic-embed-text:latest"  # Ollama 嵌入模型名稱
 # =============================================================================
 # LLM 設定
 # =============================================================================
-LLM_MODEL = "deepseek-r1:8b-llama-distill-q4_K_M"        # Ollama LLM 模型名稱
+LLM_MODEL = "deepseek-r1:8b-llama-distill-fp16"          # Ollama LLM 模型名稱
 LLM_TEMPERATURE = 0.7       # 溫度參數 (0.0-1.0)
                             # - 0.0: 最保守，回答最穩定
                             # - 0.5: 平衡

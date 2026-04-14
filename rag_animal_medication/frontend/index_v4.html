@@ -1,0 +1,1562 @@
+﻿<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🐾 動物用藥小貼士 V4 - Reranker + Agent + Upload</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#3b82f6',
+                        secondary: '#8b5cf6',
+                        success: '#10b981',
+                        warning: '#f59e0b',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        [v-cloak] {
+            display: none;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 4px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #888;
+            border-radius: 4px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #555;
+        }
+
+        .streaming-cursor::after {
+            content: '系統啟動中...正在載入知識庫與Agent';
+            animation: blink 1s infinite;
+        }
+
+        @keyframes blink {
+
+            0%,
+            50% {
+                opacity: 1;
+            }
+
+            51%,
+            100% {
+                opacity: 0;
+            }
+        }
+
+        .fade-enter-active,
+        .fade-leave-active {
+            transition: opacity 0.3s;
+        }
+
+        .fade-enter-from,
+        .fade-leave-to {
+            opacity: 0;
+        }
+
+        .slide-enter-active,
+        .slide-leave-active {
+            transition: all 0.3s;
+        }
+
+        .slide-enter-from {
+            transform: translateX(-100%);
+        }
+
+        .slide-leave-to {
+            transform: translateX(-100%);
+        }
+
+        .badge {
+            @apply px-2 py-1 text-xs rounded-full font-semibold;
+        }
+
+        .badge-primary {
+            @apply bg-blue-100 text-blue-800;
+        }
+
+        .badge-success {
+            @apply bg-green-100 text-green-800;
+        }
+
+        .badge-warning {
+            @apply bg-yellow-100 text-yellow-800;
+        }
+
+        .badge-danger {
+            @apply bg-red-100 text-red-800;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-50">
+    <div id="app" v-cloak class="h-screen flex flex-col">
+        <!-- Header -->
+        <header class="bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-lg">
+            <div class="max-w-7xl mx-auto px-4 py-4">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center space-x-3">
+                        <span class="text-3xl">🐾</span>
+                        <div>
+                            <h1 class="text-2xl font-bold">動物用藥小貼士 V4</h1>
+                            <p class="text-sm opacity-90">V4 - Reranker + Agent + Dynamic Upload</p>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center space-x-2">
+                        <!-- Health Status -->
+                        <div v-if="systemHealth"
+                            class="flex items-center space-x-2 bg-white bg-opacity-20 px-3 py-2 rounded-lg">
+                            <span class="text-xs">RAG:</span>
+                            <span :class="systemHealth.rag_chain_loaded ? 'text-green-300' : 'text-red-300'">
+                                {{ systemHealth.rag_chain_loaded ? '✅' : '❌' }}
+                            </span>
+                            <span class="text-xs">Agent:</span>
+                            <span :class="systemHealth.agent_loaded ? 'text-green-300' : 'text-red-300'">
+                                {{ systemHealth.agent_loaded ? '✅' : '❌' }}
+                            </span>
+                        </div>
+
+                        <!-- Upload Button -->
+                        <button @click="showUploadModal = true"
+                            class="bg-white text-blue-600 px-4 py-2 rounded-lg font-semibold hover:bg-blue-50 transition flex items-center space-x-2">
+                            <span>📁</span>
+                            <span>上傳檔案</span>
+                        </button>
+
+                        <!-- Settings Button -->
+                        <button @click="showSettings = !showSettings"
+                            class="bg-white bg-opacity-20 hover:bg-opacity-30 px-4 py-2 rounded-lg transition">
+                            ⚙️ 設定
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Disclaimer Banner -->
+        <div class="bg-yellow-50 border-b border-yellow-200 px-4 py-3">
+            <div class="max-w-7xl mx-auto">
+                <div class="flex items-start space-x-3">
+                    <span class="text-2xl flex-shrink-0">⚠️</span>
+                    <div class="text-sm text-yellow-800">
+                        <p class="font-bold mb-1">重要聲明 (Disclaimer)</p>
+                        <ul class="list-disc list-inside space-y-1 text-xs">
+                            <li>本系統僅供參考，<strong>不能替代專業獸醫診斷</strong>。</li>
+                            <li>用藥前請務必<strong>諮詢專業獸醫師</strong>。</li>
+                            <li>本系統資訊來源為官方資料庫，但可能存在更新延遲。</li>
+                            <li>如有疑問，請以官方公告為準或諮詢專業人員。</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Content -->
+        <div class="flex-1 flex overflow-hidden">
+            <!-- Sidebar -->
+            <aside class="w-64 bg-white border-r border-gray-200 flex flex-col">
+                <!-- New Chat Button -->
+                <div class="p-4 border-b border-gray-200">
+                    <button @click="createNewChat"
+                        class="w-full bg-gradient-to-r from-blue-600 to-purple-600 text-white py-3 rounded-lg font-semibold hover:opacity-90 transition flex items-center justify-center space-x-2">
+                        <span>➕</span>
+                        <span>新增對話</span>
+                    </button>
+                </div>
+
+                <!-- Chat Sessions List -->
+                <div class="flex-1 overflow-y-auto custom-scrollbar p-2">
+                    <div v-for="session in chatSessions" :key="session.id" @click="switchChat(session.id)" :class="['p-3 rounded-lg cursor-pointer transition mb-2', 
+                                 activeSessionId === session.id 
+                                 ? 'bg-blue-50 border-2 border-blue-500' 
+                                 : 'hover:bg-gray-50 border-2 border-transparent']">
+                        <div class="flex items-start justify-between">
+                            <div class="flex-1 min-w-0">
+                                <p class="font-semibold text-sm truncate text-gray-800">{{ session.title }}</p>
+                                <p class="text-xs text-gray-500 mt-1">
+                                    {{ session.message_count }} 則訊息
+                                </p>
+                                <p class="text-xs text-gray-400 mt-1">
+                                    {{ formatDate(session.updated_at) }}
+                                </p>
+                            </div>
+                            <div class="flex items-center space-x-1">
+                                <button @click.stop="renameChat(session.id, session.title)"
+                                    class="text-gray-400 hover:text-blue-500" title="重新命名">
+                                    ✏️
+                                </button>
+                                <button @click.stop="clearChat(session.id)" class="text-gray-400 hover:text-yellow-500"
+                                    title="清空對話">
+                                    🗑️
+                                </button>
+                                <button @click.stop="deleteChat(session.id)" class="text-gray-400 hover:text-red-500"
+                                    title="刪除對話">
+                                    ❌
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Knowledge Base Stats -->
+                <div class="p-4 border-t border-gray-200 bg-gray-50">
+                    <p class="text-xs font-semibold text-gray-600 mb-2">📊 系統狀態</p>
+                    <div class="text-xs text-gray-600 space-y-1">
+                        <!-- 知識庫文檔數 -->
+                        <div v-if="knowledgeStats" class="flex justify-between">
+                            <span>知識庫文檔數：</span>
+                            <span class="font-bold">{{ knowledgeStats.total_documents || 0 }}</span>
+                        </div>
+                        <div v-if="knowledgeStats">
+                            <span v-if="knowledgeStats.index_exists" class="text-green-600">✅ 向量索引已載入</span>
+                            <span v-else class="text-red-600">❌ 向量索引未載入</span>
+                        </div>
+                        <!-- 對話歷史 -->
+                        <div class="flex justify-between">
+                            <span>對話數：</span>
+                            <span class="font-bold">{{ chatSessions.length }}</span>
+                        </div>
+                        <!-- RAG 狀態 -->
+                        <div class="flex justify-between">
+                            <span>RAG 狀態：</span>
+                            <span :class="systemHealth?.rag_chain_loaded ? 'text-green-600 font-bold' : 'text-red-600'">
+                                {{ systemHealth?.rag_chain_loaded ? '已就緒' : '未載入' }}
+                            </span>
+                        </div>
+                        <!-- Agent 狀態 -->
+                        <div class="flex justify-between">
+                            <span>Agent 狀態：</span>
+                            <span :class="systemHealth?.agent_loaded ? 'text-green-600 font-bold' : 'text-red-600'">
+                                {{ systemHealth?.agent_loaded ? '已就緒' : '未載入' }}
+                            </span>
+                        </div>
+                        <!-- 刷新按鈕 -->
+                        <button @click="refreshSystemStatus"
+                            class="mt-2 w-full text-xs bg-blue-100 text-blue-700 py-1 rounded hover:bg-blue-200 transition">
+                            🔄 重新整理
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Chat Area -->
+            <main class="flex-1 flex flex-col bg-gray-50">
+                <!-- Messages Container -->
+                <div class="flex-1 overflow-y-auto custom-scrollbar p-6" ref="messagesContainer">
+                    <div class="max-w-4xl mx-auto space-y-6">
+                        <!-- Welcome Message -->
+                        <div v-if="currentMessages.length === 0" class="text-center py-12">
+                            <div class="text-6xl mb-4">🤖</div>
+                            <h2 class="text-2xl font-bold text-gray-800 mb-2">歡迎使用動物用藥小貼士(*/ω＼*)</h2>
+                            <p class="text-gray-600 mb-6">請選擇模式並開始您的諮詢。</p>
+
+                            <!-- Quick Examples -->
+                            <div class="grid grid-cols-2 gap-4 max-w-2xl mx-auto">
+                                <button @click="askQuestion('哪些藥品可以治療豬的呼吸道疾病？')"
+                                    class="p-4 bg-white rounded-lg shadow hover:shadow-md transition text-left">
+                                    <p class="font-semibold text-sm text-gray-800">📋 知識庫查詢</p>
+                                    <p class="text-xs text-gray-600 mt-1">哪些藥品可以治療豬的呼吸道疾病？</p>
+                                </button>
+                                <button @click="askQuestion('15mg劑量給22.5kg狗，怎麼計算？')"
+                                    class="p-4 bg-white rounded-lg shadow hover:shadow-md transition text-left">
+                                    <p class="font-semibold text-sm text-gray-800">🔢 劑量計算</p>
+                                    <p class="text-xs text-gray-600 mt-1">15mg劑量計算範例</p>
+                                </button>
+                                <button @click="askQuestion('某藥物的副作用有哪些？')"
+                                    class="p-4 bg-white rounded-lg shadow hover:shadow-md transition text-left">
+                                    <p class="font-semibold text-sm text-gray-800">💊 副作用查詢</p>
+                                    <p class="text-xs text-gray-600 mt-1">查詢藥物副作用</p>
+                                </button>
+                                <button @click="askQuestion('DeepSeek模型有什麼特色？')"
+                                    class="p-4 bg-white rounded-lg shadow hover:shadow-md transition text-left">
+                                    <p class="font-semibold text-sm text-gray-800">🌐 網路搜尋</p>
+                                    <p class="text-xs text-gray-600 mt-1">DeepSeek模型介紹</p>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Messages -->
+                        <div v-for="(message, index) in currentMessages" :key="index"
+                            :class="['flex', message.role === 'user' ? 'justify-end' : 'justify-start']">
+                            <div :class="['max-w-3xl', message.role === 'user' ? 'ml-12' : 'mr-12 w-full']">
+                                <!-- Message Bubble -->
+                                <div :class="[
+                                    'rounded-lg p-4 shadow-sm',
+                                    message.role === 'user'
+                                        ? 'bg-blue-600 text-white'
+                                        : 'bg-white text-gray-800'
+                                ]">
+                                    <div class="flex items-start space-x-3">
+                                        <div class="text-2xl flex-shrink-0">
+                                            {{ message.role === 'user' ? '👤' : '🤖' }}
+                                        </div>
+                                        <div class="flex-1 min-w-0">
+                                            <p class="text-sm whitespace-pre-wrap break-words"
+                                                :class="{'streaming-cursor': message.streaming}">
+                                                {{ message.content }}
+                                            </p>
+
+                                            <!-- Stats (for assistant messages) -->
+                                            <div v-if="message.stats && message.role === 'assistant'"
+                                                class="mt-3 pt-3 border-t border-gray-200 text-xs text-gray-600 space-y-1">
+                                                <!-- Agent 統計顯示 -->
+                                                <template v-if="message.stats.mode === 'agent'">
+                                                    <p>⏱️ 總耗時：<strong>{{ message.stats.total_time }}s</strong></p>
+                                                    <p>⏳ 時間明細：
+                                                        <span v-if="message.stats.retrieval_time > 0">知識檢索：{{
+                                                            message.stats.retrieval_time }}s | </span>
+                                                        <span v-if="message.stats.web_search_time > 0">網路搜尋：{{
+                                                            message.stats.web_search_time }}s | </span>
+                                                        生成：{{ message.stats.llm_time }}s
+                                                    </p>
+                                                    <p>📚 參考來源數：<strong>{{ message.stats.num_sources || 0 }}</strong>
+                                                    </p>
+                                                    <p>📊🔧 使用工具數：<strong>{{ message.stats.tools_used }}</strong></p>
+                                                    <p
+                                                        v-if="message.stats.intermediate_steps && message.stats.intermediate_steps.length > 0">
+                                                        🔧 使用工具列表：
+                                                        <span v-for="(step, idx) in message.stats.intermediate_steps"
+                                                            :key="idx">
+                                                            {{ step.tool }}<span
+                                                                v-if="idx < message.stats.intermediate_steps.length - 1">,
+                                                            </span>
+                                                        </span>
+                                                    </p>
+                                                    <p class="text-purple-600">🤖 Agent 統計</p>
+                                                </template>
+                                                <!-- RAG 統計顯示 -->
+                                                <template v-else>
+                                                    <p>⏱️ 總耗時：<strong>{{ message.stats.total_time }}s</strong></p>
+                                                    <p>⏳ 檢索：{{ message.stats.retrieval_time }}s |
+                                                        <span v-if="message.stats.rerank_time">重排序：{{
+                                                            message.stats.rerank_time }}s | </span>
+                                                        生成：{{ message.stats.llm_time }}s
+                                                    </p>
+                                                    <p>📚 參考來源數：<strong>{{ message.stats.num_sources }}</strong></p>
+                                                    <p v-if="message.stats.reranker_enabled" class="text-green-600">✅
+                                                        Reranker 已啟用</p>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Sources (for assistant messages) -->
+                                <div v-if="message.sources && message.sources.length > 0 && message.role === 'assistant'"
+                                    class="mt-3 bg-gray-50 rounded-lg p-4">
+                                    <button @click="message.showSources = !message.showSources"
+                                        class="flex items-center justify-between w-full text-sm font-semibold text-gray-700">
+                                        <span>📚 參考來源 ({{ message.sources.length }} 個)</span>
+                                        <span>{{ message.showSources ? '▼' : '▶' }}</span>
+                                    </button>
+                                    <div v-show="message.showSources" class="mt-3 space-y-2">
+                                        <div v-for="(source, idx) in message.sources" :key="idx"
+                                            class="bg-white p-3 rounded border border-gray-200 text-sm" :class="{
+                                                'border-l-4 border-l-blue-500': source.tool === 'web_search',
+                                                'border-l-4 border-l-green-500': source.tool === 'calculator',
+                                                'border-l-4 border-l-purple-500': source.tool === 'animal_drug_knowledge' || !source.tool
+                                            }">
+                                            <div class="flex items-center mb-2">
+                                                <span v-if="source.tool === 'web_search'"
+                                                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 mr-2">
+                                                    🌐 網路搜尋
+                                                </span>
+                                                <span v-else-if="source.tool === 'calculator'"
+                                                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 mr-2">
+                                                    🔢 計算結果
+                                                </span>
+                                                <span v-else
+                                                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800 mr-2">
+                                                    📖 知識庫
+                                                </span>
+                                                <span class="text-xs text-gray-500">{{ source.file }}</span>
+                                            </div>
+                                            <p class="text-gray-800 text-xs whitespace-pre-wrap">{{ source.content }}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Debug Panel (when enabled) -->
+                                <div v-if="showDebug && message.role === 'assistant'"
+                                    class="mt-3 bg-gray-800 rounded-lg p-4 text-xs font-mono">
+                                    <p class="text-green-400 mb-2">🐛 Debug Info</p>
+                                    <div class="text-gray-300 space-y-1">
+                                        <p v-if="message.full_prompt">
+                                            <span class="text-yellow-400">Full Prompt:</span>
+                                        <pre
+                                            class="mt-1 text-xs overflow-x-auto max-h-40 overflow-y-auto bg-gray-900 p-2 rounded">{{ message.full_prompt }}</pre>
+                                        </p>
+                                        <p v-if="message.stats">
+                                            <span class="text-yellow-400">Stats:</span>
+                                        <pre
+                                            class="mt-1 text-xs overflow-x-auto bg-gray-900 p-2 rounded">{{ JSON.stringify(message.stats, null, 2) }}</pre>
+                                        </p>
+                                        <p v-if="message.contexts && message.contexts.length > 0">
+                                            <span class="text-yellow-400">Contexts ({{ message.contexts.length
+                                                }}):</span>
+                                        <div class="mt-1 max-h-40 overflow-y-auto">
+                                            <div v-for="(ctx, i) in message.contexts" :key="i"
+                                                class="bg-gray-900 p-2 rounded mb-1">
+                                                <span class="text-blue-400">[{{ i + 1 }}]</span> {{ formatContext(ctx)
+                                                }}
+                                            </div>
+                                        </div>
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Loading Indicator -->
+                        <div v-if="isLoading && !isStreaming" class="flex justify-start">
+                            <div class="bg-white rounded-lg p-4 shadow-sm">
+                                <div class="flex items-center space-x-3">
+                                    <div class="text-2xl">🤖</div>
+                                    <div class="flex space-x-1">
+                                        <div class="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></div>
+                                        <div class="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
+                                            style="animation-delay: 0.1s"></div>
+                                        <div class="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
+                                            style="animation-delay: 0.2s"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Input Area -->
+                <div class="border-t border-gray-200 bg-white p-4">
+                    <div class="max-w-4xl mx-auto">
+                        <!-- Mode Selector & Options -->
+                        <div class="mb-3 flex flex-wrap items-center gap-3">
+                            <!-- Query Mode -->
+                            <div class="flex items-center space-x-2 bg-gray-100 rounded-lg p-2">
+                                <span class="text-sm font-semibold text-gray-700">模式：</span>
+                                <label class="flex items-center space-x-1 cursor-pointer">
+                                    <input type="radio" v-model="queryMode" value="rag"
+                                        class="form-radio text-blue-600">
+                                    <span class="text-sm">RAG</span>
+                                </label>
+                                <label class="flex items-center space-x-1 cursor-pointer">
+                                    <input type="radio" v-model="queryMode" value="agent"
+                                        class="form-radio text-purple-600">
+                                    <span class="text-sm">Agent</span>
+                                </label>
+                            </div>
+
+                            <!-- Reranker Toggle (RAG mode only) -->
+                            <label v-if="queryMode === 'rag'"
+                                class="flex items-center space-x-2 bg-green-100 rounded-lg p-2 cursor-pointer">
+                                <input type="checkbox" v-model="enableReranker" class="form-checkbox text-green-600">
+                                <span class="text-sm font-semibold text-green-700">✅ Reranker</span>
+                            </label>
+
+                            <!-- Streaming Toggle -->
+                            <label class="flex items-center space-x-2 bg-blue-100 rounded-lg p-2 cursor-pointer">
+                                <input type="checkbox" v-model="enableStreaming" class="form-checkbox text-blue-600">
+                                <span class="text-sm font-semibold text-blue-700">📁 點擊上傳</span>
+                            </label>
+
+                            <!-- Debug Toggle -->
+                            <label class="flex items-center space-x-2 bg-gray-100 rounded-lg p-2 cursor-pointer">
+                                <input type="checkbox" v-model="showDebug" class="form-checkbox text-gray-600">
+                                <span class="text-sm text-gray-700">🐛 除錯</span>
+                            </label>
+                        </div>
+
+                        <!-- Input Box -->
+                        <div class="flex space-x-2">
+                            <input v-model="userInput" @keyup.enter="sendMessage" type="text" placeholder="請輸入您的問題..."
+                                :disabled="isLoading"
+                                class="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100">
+                            <button @click="sendMessage" :disabled="isLoading || !userInput.trim()"
+                                class="px-6 py-3 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-lg font-semibold hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed">
+                                {{ isLoading ? '查詢中...' : '發送' }}
+                            </button>
+                        </div>
+
+                        <!-- Mode Description -->
+                        <p class="text-xs text-gray-500 mt-2">
+                            <span v-if="queryMode === 'rag'">
+                                📚 RAG 模式：純知識庫檢索
+                                <span v-if="enableReranker" class="text-green-600">（含 Reranker 重排序）</span>
+                            </span>
+                            <span v-else>
+                                🤖 Agent 模式：智能多工具（知識檢索 / 網路搜尋 / 計算器）
+                            </span>
+                        </p>
+                    </div>
+                </div>
+            </main>
+        </div>
+
+        <!-- Upload Modal -->
+        <div v-if="showUploadModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+            @click.self="showUploadModal = false">
+            <div class="bg-white rounded-lg p-6 max-w-md w-full mx-4 shadow-2xl" @click.stop>
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-xl font-bold text-gray-800">📁 上傳知識檔案</h3>
+                    <button @click="showUploadModal = false" class="text-gray-400 hover:text-gray-600 text-2xl">
+                        ×
+                    </button>
+                </div>
+
+                <div class="space-y-4">
+                    <!-- File Input -->
+                    <div>
+                        <label class="block text-sm font-semibold text-gray-700 mb-2">選擇檔案</label>
+                        <input type="file" @change="handleFileSelect" accept=".pdf,.txt,.csv"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <p class="text-xs text-gray-500 mt-1">支援格式：PDF, TXT, CSV</p>
+                    </div>
+
+                    <!-- Chunk Settings -->
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-sm font-semibold text-gray-700 mb-2">Chunk Size</label>
+                            <input type="number" v-model.number="uploadSettings.chunkSize" min="100" max="1000"
+                                class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-semibold text-gray-700 mb-2">Chunk Overlap</label>
+                            <input type="number" v-model.number="uploadSettings.chunkOverlap" min="0" max="200"
+                                class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                    </div>
+
+                    <!-- Selected File Info -->
+                    <div v-if="selectedFile" class="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                        <p class="text-sm text-gray-700">
+                            <strong>檔案：</strong>{{ selectedFile.name }}
+                        </p>
+                        <p class="text-sm text-gray-700">
+                            <strong>大小：</strong>{{ (selectedFile.size / 1024).toFixed(2) }} KB
+                        </p>
+                    </div>
+
+                    <!-- Upload Progress -->
+                    <div v-if="uploadProgress > 0 && uploadProgress < 100" class="space-y-2">
+                        <div class="w-full bg-gray-200 rounded-full h-2">
+                            <div class="bg-blue-600 h-2 rounded-full transition-all"
+                                :style="{width: uploadProgress + '%'}"></div>
+                        </div>
+                        <p class="text-sm text-center text-gray-600">上傳中... {{ uploadProgress }}%</p>
+                    </div>
+
+                    <!-- Buttons -->
+                    <div class="flex space-x-2">
+                        <button @click="uploadFile" :disabled="!selectedFile || uploading"
+                            class="flex-1 bg-gradient-to-r from-blue-600 to-purple-600 text-white py-2 rounded-lg font-semibold hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed">
+                            {{ uploading ? '上傳中...' : '確認上傳' }}
+                        </button>
+                        <button @click="showUploadModal = false" :disabled="uploading"
+                            class="flex-1 bg-gray-200 text-gray-800 py-2 rounded-lg font-semibold hover:bg-gray-300 transition disabled:opacity-50">
+                            取消
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Settings Modal -->
+        <div v-if="showSettings" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+            @click.self="showSettings = false">
+            <div class="bg-white rounded-lg p-6 max-w-2xl w-full mx-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+                @click.stop>
+                <div class="flex items-center justify-between mb-6">
+                    <h3 class="text-2xl font-bold text-gray-800">⚙️ 系統設定</h3>
+                    <button @click="showSettings = false" class="text-gray-400 hover:text-gray-600 text-2xl">
+                        ×
+                    </button>
+                </div>
+
+                <div class="space-y-6">
+                    <!-- Model Settings -->
+                    <div class="bg-blue-50 rounded-lg p-4">
+                        <h4 class="font-bold text-gray-800 mb-3 flex items-center">
+                            <span class="text-xl mr-2">🤖</span>
+                            模型設定
+                        </h4>
+                        <div class="space-y-3">
+                            <div>
+                                <label class="block text-sm font-semibold text-gray-700 mb-2">LLM 模型</label>
+                                <select v-model="config.model" :disabled="loadingModels"
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:cursor-not-allowed">
+                                    <option v-if="loadingModels" value="">載入中...</option>
+                                    <option v-else-if="availableModels.length === 0" value="">無可用模型</option>
+                                    <option v-for="model in availableModels" :key="model.name" :value="model.name">
+                                        {{ model.name }} {{ model.size ? `(${formatSize(model.size)})` : '' }}
+                                    </option>
+                                </select>
+                                <div class="flex items-center justify-between mt-1">
+                                    <p class="text-xs text-gray-500">請確保 Ollama 服務正在運行</p>
+                                    <button @click="loadAvailableModels" :disabled="loadingModels"
+                                        class="text-xs text-blue-600 hover:text-blue-800 font-semibold disabled:text-gray-400">
+                                        🔄 {{ loadingModels ? '載入中...' : '重新載入' }}
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-semibold text-gray-700 mb-2">
+                                    Temperature: {{ config.temperature }}
+                                </label>
+                                <input type="range" v-model.number="config.temperature" min="0" max="1" step="0.1"
+                                    class="w-full">
+                                <div class="flex justify-between text-xs text-gray-500 mt-1">
+                                    <span>保守 (0)</span>
+                                    <span>平衡 (0.7)</span>
+                                    <span>創意 (1)</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Retrieval Settings -->
+                    <div class="bg-green-50 rounded-lg p-4">
+                        <h4 class="font-bold text-gray-800 mb-3 flex items-center">
+                            <span class="text-xl mr-2">📊</span>
+                            檢索設定
+                        </h4>
+                        <div class="space-y-3">
+                            <div>
+                                <label class="block text-sm font-semibold text-gray-700 mb-2">
+                                    檢索數量 (Top-K): {{ config.topK }}
+                                </label>
+                                <input type="range" v-model.number="config.topK" min="3" max="15" step="1"
+                                    class="w-full">
+                                <p class="text-xs text-gray-500 mt-1">
+                                    檢索最相關的 K 個文件片段
+                                </p>
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-semibold text-gray-700 mb-2">
+                                    Reranker Top-K: {{ config.rerankTopK }}
+                                </label>
+                                <input type="range" v-model.number="config.rerankTopK" min="2" max="5" step="1"
+                                    class="w-full">
+                                <p class="text-xs text-gray-500 mt-1">
+                                    Reranker 重排序後，返回前 N 個最相關的結果
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Prompt Template Settings -->
+                    <div class="bg-purple-50 rounded-lg p-4">
+                        <h4 class="font-bold text-gray-800 mb-3 flex items-center">
+                            <span class="text-xl mr-2">📝</span>
+                            自訂提示詞 (System Prompt)
+                        </h4>
+                        <div>
+                            <textarea v-model="config.systemPrompt" rows="8"
+                                class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono text-sm"
+                                placeholder="輸入自訂系統提示詞..."></textarea>
+                            <p class="text-xs text-gray-500 mt-2">
+                                提示：使用 {context} 和 {question} 作為變數
+                            </p>
+                            <button @click="resetPrompt"
+                                class="mt-2 text-sm text-purple-600 hover:text-purple-800 font-semibold">
+                                🔄 重置為預設
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Agent Settings -->
+                    <div class="bg-yellow-50 rounded-lg p-4">
+                        <h4 class="font-bold text-gray-800 mb-3 flex items-center">
+                            <span class="text-xl mr-2">🤖</span>
+                            Agent 設定
+                        </h4>
+                        <div class="space-y-3">
+                            <label class="flex items-center space-x-2 cursor-pointer">
+                                <input type="checkbox" v-model="config.enableWebSearch"
+                                    class="form-checkbox text-blue-600 rounded">
+                                <span class="text-sm font-semibold text-gray-700">
+                                    🌐 啟用 Web Search 工具
+                                </span>
+                            </label>
+                            <label class="flex items-center space-x-2 cursor-pointer">
+                                <input type="checkbox" v-model="config.enableCalculator"
+                                    class="form-checkbox text-blue-600 rounded">
+                                <span class="text-sm font-semibold text-gray-700">
+                                    🔢 啟用 Calculator 工具
+                                </span>
+                            </label>
+
+                            <!-- Agent System Prompt -->
+                            <div class="mt-4 pt-3 border-t border-yellow-200">
+                                <label class="block text-sm font-semibold text-gray-700 mb-2">
+                                    📝 Agent System Prompt
+                                </label>
+                                <textarea v-model="config.agentPrompt" rows="6"
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm font-mono"
+                                    placeholder="設定 Agent 系統提示詞..."></textarea>
+                                <button @click="resetAgentPrompt"
+                                    class="mt-2 text-sm text-yellow-600 hover:text-yellow-800 font-semibold">
+                                    🔄 重置為預設
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Current Status -->
+                    <div class="bg-gray-50 rounded-lg p-4">
+                        <h4 class="font-bold text-gray-800 mb-3 flex items-center">
+                            <span class="text-xl mr-2">📊</span>
+                            目前狀態
+                        </h4>
+                        <div class="grid grid-cols-2 gap-3 text-sm">
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">知識庫文檔數：</span>
+                                <span class="font-bold text-gray-800">{{ knowledgeStats?.total_documents || 0 }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">對話數：</span>
+                                <span class="font-bold text-gray-800">{{ chatSessions.length }}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">RAG 狀態：</span>
+                                <span
+                                    :class="systemHealth?.rag_chain_loaded ? 'text-green-600 font-bold' : 'text-red-600'">
+                                    {{ systemHealth?.rag_chain_loaded ? '已就緒' : '未載入' }}
+                                </span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">Agent 狀態：</span>
+                                <span :class="systemHealth?.agent_loaded ? 'text-green-600 font-bold' : 'text-red-600'">
+                                    {{ systemHealth?.agent_loaded ? '已就緒' : '未載入' }}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="flex space-x-2 pt-4 border-t">
+                        <button @click="saveConfig"
+                            class="flex-1 bg-gradient-to-r from-blue-600 to-purple-600 text-white py-3 rounded-lg font-semibold hover:opacity-90 transition">
+                            💾 儲存設定
+                        </button>
+                        <button @click="resetConfig"
+                            class="flex-1 bg-gray-200 text-gray-800 py-3 rounded-lg font-semibold hover:bg-gray-300 transition">
+                            🔄 重置預設
+                        </button>
+                        <button @click="showSettings = false"
+                            class="px-6 bg-gray-100 text-gray-600 py-3 rounded-lg font-semibold hover:bg-gray-200 transition">
+                            關閉
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Toast Notification -->
+        <transition name="fade">
+            <div v-if="toast.show" class="fixed bottom-4 right-4 z-50">
+                <div :class="[
+                    'px-6 py-4 rounded-lg shadow-lg text-white font-semibold',
+                    toast.type === 'success' ? 'bg-green-500' : 
+                    toast.type === 'error' ? 'bg-red-500' : 
+                    toast.type === 'warning' ? 'bg-yellow-500' : 'bg-blue-500'
+                ]">
+                    {{ toast.message }}
+                </div>
+            </div>
+        </transition>
+    </div>
+
+    <script>
+        const { createApp } = Vue;
+
+        createApp({
+            data() {
+                return {
+                    apiBaseUrl: 'http://localhost:8002/api',
+                    chatSessions: [],
+                    activeSessionId: null,
+                    currentMessages: [],
+                    userInput: '',
+                    isLoading: false,
+                    isStreaming: false,
+                    showSettings: false,
+                    showUploadModal: false,
+                    showDebug: false,
+
+                    // V4 New Features
+                    queryMode: 'rag',  // 'rag' or 'agent'
+                    enableReranker: false,
+                    enableStreaming: true,
+
+                    // Upload
+                    selectedFile: null,
+                    uploading: false,
+                    uploadProgress: 0,
+                    uploadSettings: {
+                        chunkSize: 500,
+                        chunkOverlap: 50
+                    },
+
+                    // Configuration
+                    config: {
+                        model: 'deepseek-r1:8b-llama-distill-q4_K_M',
+                        temperature: 0.7,
+                        topK: 5,
+                        rerankTopK: 3,
+                        systemPrompt: '你是一位專業的動物用藥專家。請根據知識庫內容回答問題。\n\n請用繁體中文回答，並保持專業且易懂的語調。',
+                        agentPrompt: '你是一個智能 AI Agent，專門處理動物用藥相關問題。\n\n可用工具：\n1. 知識檢索 - 查詢本地知識庫\n2. 網路搜尋 - 搜尋最新資訊\n3. 計算器 - 藥物劑量計算',
+                        enableReranker: false,
+                        enableWebSearch: true,
+                        enableCalculator: true
+                    },
+                    defaultPrompt: '你是一位專業的動物用藥專家。請根據知識庫內容回答問題。',
+                    defaultAgentPrompt: '你是一個智能 AI Agent，專門處理動物用藥相關問題。',
+
+                    // Available Models from Ollama
+                    availableModels: [],
+                    loadingModels: false,
+
+                    // System Status
+                    systemHealth: null,
+                    knowledgeStats: null,
+
+                    // Toast
+                    toast: {
+                        show: false,
+                        type: 'info',
+                        message: ''
+                    }
+                };
+            },
+
+            async mounted() {
+                this.loadConfig();  // Load saved configuration
+                await this.loadChatSessions();
+                await this.checkSystemHealth();
+                await this.loadKnowledgeStats();
+                await this.loadAvailableModels();  // Load Ollama models
+
+                // Auto-select first session or create new
+                if (this.chatSessions.length > 0) {
+                    this.activeSessionId = this.chatSessions[0].id;
+                    await this.loadSessionMessages(this.activeSessionId);
+                } else {
+                    await this.createNewChat();
+                }
+            },
+
+            methods: {
+                // ============ System Methods ============
+                async checkSystemHealth() {
+                    try {
+                        const response = await axios.get('http://localhost:8002/health');
+                        this.systemHealth = response.data;
+                        console.log('??System health check:', this.systemHealth);
+                    } catch (error) {
+                        console.error('Health check failed:', error);
+                        this.systemHealth = {
+                            status: 'unhealthy',
+                            rag_chain_loaded: false,
+                            agent_loaded: false,
+                            knowledge_manager_loaded: false
+                        };
+                    }
+                },
+
+                async loadKnowledgeStats() {
+                    try {
+                        const response = await axios.get(`${this.apiBaseUrl}/knowledge/stats`);
+                        this.knowledgeStats = response.data;
+                        console.log('??Knowledge stats:', this.knowledgeStats);
+                    } catch (error) {
+                        console.error('Failed to load knowledge stats:', error);
+                        this.knowledgeStats = {
+                            total_documents: 0,
+                            index_exists: false
+                        };
+                    }
+                },
+
+                async refreshSystemStatus() {
+                    this.showToast('info', '🔄 正在重新整理...');
+                    await Promise.all([
+                        this.checkSystemHealth(),
+                        this.loadKnowledgeStats()
+                    ]);
+                    this.showToast('success', '✅ 狀態已更新');
+                },
+
+                async loadAvailableModels() {
+                    this.loadingModels = true;
+                    try {
+                        console.log('Loading models from Ollama via backend proxy...');
+
+                        // 使用代理以避免 CORS 問題
+                        const response = await axios.get(`${this.apiBaseUrl}/ollama/models`);
+                        const data = response.data;
+
+                        console.log('Ollama API response:', data);
+
+                        if (data.models && Array.isArray(data.models)) {
+                            this.availableModels = data.models.map(model => ({
+                                name: model.name,
+                                size: model.size,
+                                modified_at: model.modified_at
+                            }));
+
+                            // If current model is not in the list, add it
+                            if (!this.availableModels.find(m => m.name === this.config.model)) {
+                                this.availableModels.unshift({
+                                    name: this.config.model,
+                                    size: 0,
+                                    modified_at: null
+                                });
+                            }
+
+                            console.log('??Successfully loaded models from Ollama:', this.availableModels.length);
+
+                            // 載入模型列表
+                            if (this.availableModels.length > 0) {
+                                this.showToast('success', `成功載入 ${this.availableModels.length} 個 Ollama 模型`);
+                            }
+                        } else {
+                            console.warn('No models found in Ollama response');
+                            throw new Error('Ollama 模型載入失敗');
+                        }
+                    } catch (error) {
+                        console.error('??Failed to load Ollama models:', error);
+
+                        // 處理錯誤情況
+                        let errorMessage = '無法載入 Ollama 模型';
+                        if (error.response) {
+                            // 處理錯誤情況
+                            errorMessage = error.response.data.detail || errorMessage;
+                            errorMessage = '無法連接服務，請稍後重試';
+                        } else if (error.request) {
+                            // 請檢查連線狀態
+                            errorMessage = '無法連接服務，請稍後重試';
+                            // 其他錯誤
+                        } else {
+                            // 其他錯誤
+                            errorMessage = error.message;
+                            console.error('Error:', error.message);
+                        }
+
+                        // Fallback to current model if Ollama is not available
+                        this.availableModels = [{
+                            name: this.config.model,
+                            size: 0,
+                            modified_at: null
+                        }];
+
+                        this.showToast('warning', errorMessage);
+                    } finally {
+                        this.loadingModels = false;
+                    }
+                },
+
+                // ============ Chat Session Methods ============
+                async loadChatSessions() {
+                    try {
+                        const response = await axios.get(`${this.apiBaseUrl}/chats`);
+                        this.chatSessions = response.data;
+                    } catch (error) {
+                        console.error('Failed to load chat sessions:', error);
+                    }
+                },
+
+                async createNewChat() {
+                    try {
+                        const response = await axios.post(`${this.apiBaseUrl}/chats`, {
+                            title: '新增對話',
+                        });
+                        this.chatSessions.unshift(response.data);
+                        this.activeSessionId = response.data.id;
+                        this.currentMessages = [];
+                        this.showToast('success', '已建立新對話');
+                    } catch (error) {
+                        this.showToast('error', '建立對話失敗');
+                    }
+                },
+
+                async switchChat(sessionId) {
+                    this.activeSessionId = sessionId;
+                    await this.loadSessionMessages(sessionId);
+                },
+
+                async deleteChat(sessionId) {
+                    if (!confirm('確定要刪除此對話嗎？')) return;
+
+                    try {
+                        await axios.delete(`${this.apiBaseUrl}/chats/${sessionId}`);
+                        this.chatSessions = this.chatSessions.filter(s => s.id !== sessionId);
+
+                        if (this.activeSessionId === sessionId) {
+                            if (this.chatSessions.length > 0) {
+                                await this.switchChat(this.chatSessions[0].id);
+                            } else {
+                                await this.createNewChat();
+                            }
+                        }
+
+                        this.showToast('success', '對話已刪除');
+                    } catch (error) {
+                        this.showToast('error', '刪除失敗');
+                    }
+                },
+
+                async renameChat(sessionId, currentTitle) {
+                    const newTitle = prompt('請輸入新的對話標題', currentTitle);
+                    if (!newTitle || newTitle === currentTitle) return;
+
+                    try {
+                        const response = await axios.put(
+                            `${this.apiBaseUrl}/chats/${sessionId}/rename`,
+                            { title: newTitle },
+                            { headers: { 'Content-Type': 'application/json' } }
+                        );
+
+                        // Update session in list
+                        const session = this.chatSessions.find(s => s.id === sessionId);
+                        if (session) {
+                            session.title = response.data.title;
+                            session.updated_at = response.data.updated_at;
+                        }
+
+                        this.showToast('success', '對話已重新命名');
+                    } catch (error) {
+                        this.showToast('error', '重新命名失敗');
+                        console.error('Rename error:', error);
+                    }
+                },
+
+                async clearChat(sessionId) {
+                    if (!confirm('確定要刪除所有對話嗎？此操作無法復原。')) return;
+
+                    try {
+                        await axios.delete(`${this.apiBaseUrl}/chats/${sessionId}/messages`);
+
+                        // Reload messages if this is the active session
+                        if (this.activeSessionId === sessionId) {
+                            this.currentMessages = [];
+                        }
+
+                        // Reload sessions to update message count
+                        await this.loadChatSessions();
+
+                        this.showToast('success', '所有對話已刪除');
+                    } catch (error) {
+                        this.showToast('error', '刪除失敗');
+                        console.error('Clear error:', error);
+                    }
+                },
+
+                async loadSessionMessages(sessionId) {
+                    try {
+                        const response = await axios.get(`${this.apiBaseUrl}/chats/${sessionId}/messages`);
+                        this.currentMessages = response.data.map(msg => ({
+                            ...msg,
+                            showSources: false,
+                            streaming: false
+                        }));
+                        this.$nextTick(() => this.scrollToBottom());
+                    } catch (error) {
+                        console.error('Failed to load messages:', error);
+                    }
+                },
+
+                // ============ Message Methods ============
+                async sendMessage() {
+                    if (!this.userInput.trim() || this.isLoading) return;
+
+                    const question = this.userInput.trim();
+                    this.userInput = '';
+
+                    // Add user message
+                    this.currentMessages.push({
+                        role: 'user',
+                        content: question
+                    });
+
+                    this.isLoading = true;
+                    this.scrollToBottom();
+
+                    // Agent mode
+                    if (this.queryMode === 'agent') {
+                        await this.sendAgentQuery(question);
+                        return;
+                    }
+
+                    // RAG mode
+                    if (this.enableStreaming) {
+                        await this.sendMessageStreaming(question);
+                    } else {
+                        await this.sendMessageNormal(question);
+                    }
+                },
+
+                async sendMessageStreaming(question) {
+                    this.isStreaming = true;
+
+                    // Add empty AI message
+                    const aiMessageIndex = this.currentMessages.length;
+                    this.currentMessages.push({
+                        role: 'assistant',
+                        content: '',
+                        streaming: true,
+                        showSources: false
+                    });
+
+                    try {
+                        const response = await fetch(`${this.apiBaseUrl}/chats/${this.activeSessionId}/messages`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                content: question,
+                                stream: true,
+                                enable_reranker: this.enableReranker,
+                                return_full_prompt: this.showDebug,
+                                model: this.config.model,
+                                temperature: this.config.temperature,
+                                top_k: this.config.topK
+                            })
+                        });
+
+                        const reader = response.body.getReader();
+                        const decoder = new TextDecoder();
+
+                        while (true) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+
+                            const chunk = decoder.decode(value);
+                            const lines = chunk.split('\n').filter(line => line.trim());
+
+                            for (const line of lines) {
+                                try {
+                                    const data = JSON.parse(line);
+
+                                    if (data.type === 'content') {
+                                        this.currentMessages[aiMessageIndex].content += data.content;
+                                        this.scrollToBottom();
+                                    } else if (data.type === 'metadata') {
+                                        this.currentMessages[aiMessageIndex].sources = data.sources;
+                                        this.currentMessages[aiMessageIndex].contexts = data.contexts;
+                                        this.currentMessages[aiMessageIndex].stats = data.stats;
+                                        this.currentMessages[aiMessageIndex].full_prompt = data.full_prompt;
+                                        this.currentMessages[aiMessageIndex].streaming = false;
+                                    } else if (data.type === 'error') {
+                                        this.currentMessages[aiMessageIndex].content = data.content;
+                                        this.currentMessages[aiMessageIndex].streaming = false;
+                                        this.showToast('error', '查詢失敗');
+                                    }
+                                } catch (e) {
+                                    console.error('Parse error:', e);
+                                }
+                            }
+                        }
+
+                        await this.loadChatSessions();
+
+                    } catch (error) {
+                        console.error('Streaming error:', error);
+                        this.currentMessages[aiMessageIndex].content = '串流發生錯誤';
+                        this.currentMessages[aiMessageIndex].streaming = false;
+                        this.showToast('error', '送出失敗');
+                    } finally {
+                        this.isLoading = false;
+                        this.isStreaming = false;
+                        this.scrollToBottom();
+                    }
+                },
+
+                async sendMessageNormal(question) {
+                    try {
+                        const response = await axios.post(
+                            `${this.apiBaseUrl}/chats/${this.activeSessionId}/messages`,
+                            {
+                                content: question,
+                                stream: false,
+                                enable_reranker: this.enableReranker,
+                                return_full_prompt: this.showDebug,
+                                model: this.config.model,
+                                temperature: this.config.temperature,
+                                top_k: this.config.topK
+                            }
+                        );
+
+                        this.currentMessages.push({
+                            ...response.data,
+                            showSources: false
+                        });
+                        await this.loadChatSessions();
+                        this.scrollToBottom();
+
+                    } catch (error) {
+                        this.currentMessages.push({
+                            role: 'assistant',
+                            content: `發生錯誤：${error.response?.data?.detail || error.message}`
+                        });
+                        this.showToast('error', '查詢失敗');
+                    } finally {
+                        this.isLoading = false;
+                        this.scrollToBottom();
+                    }
+                },
+
+                async sendAgentQuery(question) {
+                    try {
+                        const requestUrl = `${this.apiBaseUrl}/agent/query`;
+                        const requestData = {
+                            question: question,
+                            return_full_prompt: this.showDebug,
+                            session_id: this.activeSessionId,  // 使用當前 ID 傳送
+                            model: this.config.model,
+                            temperature: this.config.temperature
+                        };
+
+                        console.log('?? Agent Query Start');
+                        console.log(`  URL: ${requestUrl}`);
+                        console.log(`  Session: ${this.activeSessionId}`);
+                        console.log(`  Data: ${JSON.stringify(requestData)}`);
+
+                        this.showToast('info', 'Agent 模式查詢中，請稍候...');
+
+                        const response = await axios.post(requestUrl, requestData, {
+                            timeout: 120000  // 2 分鐘超時
+                        });
+
+                        console.log('??Agent Query Success', response.data);
+
+                        // 確保 stats 有 mode 值
+                        const stats = response.data.stats || {};
+                        if (!stats.mode) {
+                            stats.mode = 'agent';
+                        }
+
+                        // 處理響應並更新統計和來源
+                        this.currentMessages.push({
+                            role: 'assistant',
+                            content: response.data.answer,
+                            sources: response.data.sources || [],
+                            stats: stats,
+                            showSources: false
+                        });
+
+                        await this.loadChatSessions();
+                        this.scrollToBottom();
+                        this.showToast('success', '✅ Agent 查詢成功');
+
+                    } catch (error) {
+                        console.error('??Agent Query Error', {
+                            status: error.response?.status,
+                            statusText: error.response?.statusText,
+                            data: error.response?.data,
+                            message: error.message,
+                            url: error.config?.url,
+                            requestData: error.config?.data
+                        });
+
+                        let errorMessage = '❌ Agent 查詢失敗';
+
+                        if (error.response) {
+                            // 詳細錯誤訊息
+                            errorMessage += `\n[${error.response.status}] ${error.response.statusText}`;
+                            if (error.response.data?.detail) {
+                                errorMessage += `\n詳情: ${error.response.data.detail}`;
+                            }
+                        } else if (error.request) {
+                            // 處理錯誤訊息
+                            errorMessage += '\n詳細錯誤資訊：';
+                            errorMessage += '\n請重試';
+                            errorMessage += '\n  1. 檢查後端服務是否啟動';
+                            errorMessage += '\n  2. 確認 8002 埠是否可用';
+                            errorMessage += '\n  3. Ollama 服務是否啟動';
+                        } else {
+                            // 其他錯誤
+                            errorMessage += `\n${error.message}`;
+                        }
+
+                        this.currentMessages.push({
+                            role: 'assistant',
+                            content: errorMessage
+                        });
+                        this.showToast('error', errorMessage);
+                    } finally {
+                        this.isLoading = false;
+                        this.scrollToBottom();
+                    }
+                },
+
+                askQuestion(question) {
+                    this.userInput = question;
+                    this.sendMessage();
+                },
+
+                // ============ File Upload Methods ============
+                handleFileSelect(event) {
+                    this.selectedFile = event.target.files[0];
+                },
+
+                async uploadFile() {
+                    if (!this.selectedFile) {
+                        this.showToast('warning', '請輸入問題');
+                        return;
+                    }
+
+                    this.uploading = true;
+                    this.uploadProgress = 0;
+
+                    const formData = new FormData();
+                    formData.append('file', this.selectedFile);
+                    formData.append('chunk_size', this.uploadSettings.chunkSize);
+                    formData.append('chunk_overlap', this.uploadSettings.chunkOverlap);
+
+                    try {
+                        const response = await axios.post(
+                            `${this.apiBaseUrl}/knowledge/upload`,
+                            formData,
+                            {
+                                headers: { 'Content-Type': 'multipart/form-data' },
+                                onUploadProgress: (progressEvent) => {
+                                    this.uploadProgress = Math.round(
+                                        (progressEvent.loaded * 100) / progressEvent.total
+                                    );
+                                }
+                            }
+                        );
+
+                        if (response.data.success) {
+                            this.showToast('success', `檔案上傳成功！已新增 ${response.data.chunks_added} 個文件區塊`);
+                            await this.loadKnowledgeStats();
+                            await this.checkSystemHealth();
+                            this.showUploadModal = false;
+                            this.selectedFile = null;
+                            this.uploadProgress = 0;
+                        } else {
+                            this.showToast('error', response.data.message);
+                        }
+
+                    } catch (error) {
+                        this.showToast('error', '上傳失敗：' + (error.response?.data?.detail || error.message));
+                    } finally {
+                        this.uploading = false;
+                    }
+                },
+
+                // ============ Configuration Methods ============
+                async saveConfig() {
+                    try {
+                        // 清理暫存設定
+                        const configData = {
+                            model: this.config.model,
+                            temperature: this.config.temperature,
+                            top_k: this.config.topK,
+                            rerank_top_k: this.config.rerankTopK,
+                            prompt_template: this.config.systemPrompt,
+                            agent_prompt: this.config.agentPrompt,
+                            enable_reranker: this.config.enableReranker,
+                            enable_web_search: this.config.enableWebSearch,
+                            enable_calculator: this.config.enableCalculator
+                        };
+
+                        // 網路錯誤
+                        const response = await axios.post(`${this.apiBaseUrl}/config`, configData);
+
+                        if (response.data.success) {
+                            // 儲存到 localStorage
+                            localStorage.setItem('ragConfig', JSON.stringify(this.config));
+
+                            // 驗證輸入格式
+                            let message = '✅ 設定已儲存';
+                            if (response.data.message) {
+                                message += '\n' + response.data.message;
+                            }
+                            this.showToast('success', message);
+                            this.showSettings = false;
+                        } else {
+                            throw new Error(response.data.error || '處理失敗');
+                        }
+                    } catch (error) {
+                        console.error('Config save error:', error);
+                        let errorMsg = '上傳處理失敗';
+
+                        if (error.response) {
+                            // 處理錯誤
+                            errorMsg += `\n詳細錯誤: ${error.response.data.error || '未知錯誤'}`;
+                            if (error.response.data.details) {
+                                errorMsg += `\n詳情: ${error.response.data.details}`;
+                            }
+                        } else if (error.request) {
+                            // 網路搜尋錯誤
+                            errorMsg += '\n網路搜尋功能失敗，請確認服務已就緒';
+                            // 儲存到 localStorage 備份
+                            localStorage.setItem('ragConfig', JSON.stringify(this.config));
+                            errorMsg += '\n（含除錯資訊）';
+                        } else {
+                            errorMsg += `\n${error.message}`;
+                        }
+
+                        this.showToast('error', errorMsg);
+                    }
+                },
+
+                resetConfig() {
+                    if (confirm('確定要重新建立知識庫索引嗎？')) {
+                        this.config = {
+                            model: 'deepseek-r1:8b-llama-distill-q4_K_M',
+                            temperature: 0.7,
+                            topK: 5,
+                            rerankTopK: 3,
+                            systemPrompt: this.defaultPrompt,
+                            agentPrompt: this.defaultAgentPrompt,
+                            enableReranker: false,
+                            enableWebSearch: true,
+                            enableCalculator: true
+                        };
+                        localStorage.removeItem('ragConfig');
+                        this.showToast('success', '設定已儲存完成');
+                    }
+                },
+
+                resetPrompt() {
+                    if (confirm('確定要重置所有設定嗎？')) {
+                        this.config.systemPrompt = this.defaultPrompt;
+                        this.showToast('success', '設定已儲存');
+                    }
+                },
+
+                resetAgentPrompt() {
+                    if (confirm('確定要重置 Agent 提示詞嗎？')) {
+                        this.config.agentPrompt = this.defaultAgentPrompt;
+                        this.showToast('success', 'Agent 提示詞已重置');
+                    }
+                },
+
+                async loadConfig() {
+                    try {
+                        // 嘗試從 localStorage 恢復設定
+                        const response = await axios.get(`${this.apiBaseUrl}/config`);
+
+                        if (response.data.success && response.data.config) {
+                            const backendConfig = response.data.config;
+
+                            // 從後端載入設定
+                            this.config = {
+                                model: backendConfig.model || this.config.model,
+                                temperature: backendConfig.temperature ?? this.config.temperature,
+                                topK: backendConfig.top_k || this.config.topK,
+                                rerankTopK: backendConfig.rerank_top_k || this.config.rerankTopK,
+                                systemPrompt: backendConfig.prompt_template || this.config.systemPrompt,
+                                agentPrompt: backendConfig.agent_prompt || this.config.agentPrompt,
+                                enableReranker: backendConfig.enable_reranker ?? this.config.enableReranker,
+                                enableWebSearch: backendConfig.enable_web_search ?? this.config.enableWebSearch,
+                                enableCalculator: backendConfig.enable_calculator ?? this.config.enableCalculator
+                            };
+
+                            // 儲存到 localStorage
+                            localStorage.setItem('ragConfig', JSON.stringify(this.config));
+                            console.log('✅ 已從後端恢復設定');
+                        }
+                    } catch (error) {
+                        console.warn('無法從後端載入設定', error);
+
+                        // 發生錯誤時從 localStorage 恢復
+                        try {
+                            const savedConfig = localStorage.getItem('ragConfig');
+                            if (savedConfig) {
+                                this.config = { ...this.config, ...JSON.parse(savedConfig) };
+                                console.log('✅ 已從 localStorage 恢復設定');
+                            }
+                        } catch (localError) {
+                            console.error('Failed to load config from localStorage:', localError);
+                        }
+                    }
+                },
+
+                // ============ Utility Methods ============
+                scrollToBottom() {
+                    this.$nextTick(() => {
+                        const container = this.$refs.messagesContainer;
+                        if (container) {
+                            container.scrollTop = container.scrollHeight;
+                        }
+                    });
+                },
+
+                formatDate(dateString) {
+                    const date = new Date(dateString);
+                    const now = new Date();
+                    const diff = now - date;
+                    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+
+                    if (days === 0) return '今天';
+                    if (days === 1) return '?典予';
+                    if (days < 7) return `${days} 天前`;
+                    return date.toLocaleDateString('zh-TW');
+                },
+
+                formatSize(bytes) {
+                    if (!bytes || bytes === 0) return '';
+                    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+                    const k = 1024;
+                    const i = Math.floor(Math.log(bytes) / Math.log(k));
+                    return (bytes / Math.pow(k, i)).toFixed(1) + ' ' + units[i];
+                },
+
+                formatContext(ctx) {
+                    // 確保 context 是字串，避免 substring 錯誤
+                    if (ctx === null || ctx === undefined) {
+                        return '(空)';
+                    }
+                    if (typeof ctx === 'string') {
+                        return ctx.length > 200 ? ctx.substring(0, 200) + '...' : ctx;
+                    }
+                    if (typeof ctx === 'object') {
+                        // 處理字串內容時，確保 content 是字串而非 JSON
+                        if (ctx.content) {
+                            const content = String(ctx.content);
+                            return content.length > 200 ? content.substring(0, 200) + '...' : content;
+                        }
+                        return JSON.stringify(ctx).substring(0, 200) + '...';
+                    }
+                    return String(ctx).substring(0, 200);
+                },
+
+                showToast(type, message) {
+                    this.toast = { show: true, type, message };
+                    setTimeout(() => {
+                        this.toast.show = false;
+                    }, 3000);
+                }
+            }
+        }).mount('#app');
+    </script>
+</body>
+
+</html>

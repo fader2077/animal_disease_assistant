@@ -1,0 +1,324 @@
+"""
+RAG 查詢管線 (Chain)
+此檔案負責：
+1. 載入 FAISS 向量索引
+2. 初始化本地 LLM 模型 (Ollama)
+3. 建立包含嚴格限制的提示詞模板
+4. 串聯 RetrievalQA chain
+5. 提供進階查詢功能（自訂參數、效能統計）
+6. [V4] 整合 Reranker 重排序模型
+"""
+
+import time
+import re
+from typing import Dict, List, Tuple, Optional
+from langchain_community.vectorstores import FAISS
+from langchain_community.embeddings import OllamaEmbeddings
+from langchain_community.llms import Ollama
+from langchain.prompts import PromptTemplate
+from langchain.chains import RetrievalQA
+from langchain.schema import Document
+
+# 設定路徑
+FAISS_INDEX_PATH = "faiss_index"
+
+def clean_latex_symbols(text: str) -> str:
+    """
+    清理 LaTeX 數學符號和特殊格式標記
+    
+    Args:
+        text: 原始文字
+        
+    Returns:
+        清理後的文字
+    """
+    if not isinstance(text, str):
+        return text
+    
+    # 處理順序很重要：先處理內層的符號，再處理外層的
+    
+    # 1. 先處理 \frac{分子}{分母} -> (分子/分母)
+    text = re.sub(r'\\frac\{([^}]+)\}\{([^}]+)\}', r'(\1/\2)', text)
+    
+    # 2. 處理 \sqrt{內容} -> √內容
+    text = re.sub(r'\\sqrt\{([^}]+)\}', r'√\1', text)
+    
+    # 3. 處理其他常見 LaTeX 命令（提取內容）
+    latex_commands = [
+        r'\\text\{([^}]+)\}',    # \text{} -> 內容
+        r'\\mathrm\{([^}]+)\}',  # \mathrm{} -> 內容
+        r'\\mathbf\{([^}]+)\}',  # \mathbf{} -> 內容
+        r'\\textbf\{([^}]+)\}',  # \textbf{} -> 內容
+    ]
+    for pattern in latex_commands:
+        text = re.sub(pattern, r'\1', text)
+    
+    # 4. 最後處理 \boxed{內容} -> 內容
+    text = re.sub(r'\\boxed\{([^}]+)\}', r'\1', text)
+    
+    # 5. 移除單獨的反斜線命令（如 \alpha, \beta 等）
+    text = re.sub(r'\\[a-zA-Z]+', '', text)
+    
+    # 6. 移除多餘的空格
+    text = re.sub(r'\s+', ' ', text).strip()
+    
+    return text
+
+# RAG 核心提示詞 (Prompt Template)
+# 這是控制 LLM 行為、防止產生幻覺、並確保回答嚴謹性的關鍵提示詞
+PROMPT_TEMPLATE = """[INST]
+你是一個專業、嚴謹的動物用藥專家助理。
+請只根據下方提供的「上下文」來回答「使用者的問題」。
+如果「上下文」中沒有足夠資訊回答問題，請直接說「根據我現有的資料，無法回答這個問題。」
+絕對不可以捏造「上下文」中不存在的資訊。
+
+**重要：請用純文字回答，不要使用任何特殊符號或格式標記，例如：**
+- 不要使用 LaTeX 符號（如 boxed, frac, sqrt 等）
+- 不要使用 Markdown 特殊符號（如 ** 、## 等，除非是列點或必要格式）
+- 直接以自然語言回答
+
+上下文:
+{context}
+
+使用者的問題:
+{question}
+[/INST]"""
+
+def load_rag_chain(
+    model_name: str = "deepseek-r1:8b-llama-distill-q4_K_M",
+    temperature: float = 0.7,
+    retrieval_k: int = 5,
+    custom_prompt: str = None,
+    enable_reranker: bool = False,
+    rerank_top_k: int = 3
+):
+    """載入並初始化 RAG Chain（支援自訂參數）
+    
+    Args:
+        model_name: Ollama LLM 模型名稱
+        temperature: LLM 溫度參數 (0.0-1.0)
+        retrieval_k: 檢索文件數量（如果啟用 Reranker，建議設為 10）
+        custom_prompt: 自訂提示詞模板（可選）
+        enable_reranker: 是否啟用 Reranker 重排序
+        rerank_top_k: Reranker 返回的 Top-K 文件數（預設 3）
+    
+    Returns:
+        qa_chain: RetrievalQA chain 物件
+    """
+    
+    print("🔄 載入 RAG Chain...")
+    
+    # Step 1: 初始化 Embeddings
+    print("   📊 初始化嵌入模型...")
+    embeddings = OllamaEmbeddings(model="nomic-embed-text:latest")
+    
+    # Step 2: 載入 FAISS 索引
+    print(f"   📚 載入 FAISS 索引 from {FAISS_INDEX_PATH}...")
+    db = FAISS.load_local(
+        FAISS_INDEX_PATH,
+        embeddings,
+        allow_dangerous_deserialization=True
+    )
+    
+    # Step 3: 初始化 LLM（使用傳入的參數）
+    print(f"   🤖 初始化 Ollama LLM ({model_name}, temp={temperature})...")
+    llm = Ollama(
+        model=model_name,
+        temperature=temperature
+    )
+    
+    # Step 4: 建立提示詞模板（支援自訂）
+    print("   📝 建立提示詞模板...")
+    template = custom_prompt if custom_prompt else PROMPT_TEMPLATE
+    prompt = PromptTemplate(
+        template=template,
+        input_variables=["context", "question"]
+    )
+    
+    # Step 5: 建立 RetrievalQA Chain（使用自訂 k 值）
+    print(f"   ⛓️ 建立 RetrievalQA Chain (k={retrieval_k})...")
+    qa_chain = RetrievalQA.from_chain_type(
+        llm=llm,
+        chain_type="stuff",
+        retriever=db.as_retriever(
+            search_type="similarity",
+            search_kwargs={"k": retrieval_k}
+        ),
+        return_source_documents=True,
+        chain_type_kwargs={"prompt": prompt}
+    )
+    
+    print("✅ RAG Chain 載入完成！\n")
+    return qa_chain
+
+
+def query_with_stats(
+    qa_chain,
+    question: str,
+    return_full_prompt: bool = False,
+    enable_reranker: bool = False,
+    rerank_top_k: int = 3
+) -> Dict:
+    """查詢 RAG 系統並返回詳細統計資訊
+    
+    Args:
+        qa_chain: RetrievalQA chain 物件
+        question: 使用者問題
+        return_full_prompt: 是否返回完整提示詞
+        enable_reranker: 是否啟用 Reranker 重排序
+        rerank_top_k: Reranker 返回的 Top-K 文件數
+    
+    Returns:
+        包含答案、來源、效能統計的字典
+    """
+    
+    # 記錄檢索開始時間
+    retrieval_start = time.time()
+    
+    # 手動檢索文件（用於計算檢索時間）- 使用 invoke 替代 deprecated 方法
+    retriever = qa_chain.retriever
+    docs = retriever.invoke(question)
+    
+    retrieval_time = time.time() - retrieval_start
+    
+    # [V4] Reranker 重排序
+    rerank_time = 0
+    if enable_reranker and docs:
+        rerank_start = time.time()
+        
+        try:
+            from reranker import rerank_documents
+            docs = rerank_documents(question, docs, top_k=rerank_top_k)
+            rerank_time = time.time() - rerank_start
+            print(f"   🔄 Reranker 已啟用：{len(docs)} 份文件（耗時 {rerank_time:.3f}s）")
+        except Exception as e:
+            print(f"   ⚠️ Reranker 執行失敗：{str(e)}，使用原始結果")
+    
+    # 記錄 LLM 生成開始時間
+    llm_start = time.time()
+    
+    # 執行查詢（使用重排序後的文件）
+    if enable_reranker:
+        # 手動構建上下文並查詢 LLM
+        context = "\n\n".join([doc.page_content for doc in docs])
+        # 使用 replace 而非 format，避免 context 中的 {} 造成錯誤
+        prompt_text = PROMPT_TEMPLATE.replace("{context}", context).replace("{question}", question)
+        
+        llm = qa_chain.combine_documents_chain.llm_chain.llm
+        answer = llm.invoke(prompt_text)
+        source_docs = docs
+    else:
+        # 使用標準 RAG chain
+        response = qa_chain.invoke({"query": question})
+        answer = response['result']
+        source_docs = response['source_documents']
+    
+    llm_time = time.time() - llm_start
+    total_time = retrieval_time + rerank_time + llm_time
+    
+    # 清理答案中的 LaTeX 符號
+    answer = clean_latex_symbols(answer)
+    
+    # 建構完整提示詞（如果需要）
+    full_prompt = None
+    if return_full_prompt:
+        context = "\n\n".join([doc.page_content for doc in source_docs])
+        full_prompt = PROMPT_TEMPLATE.format(context=context, question=question)
+    
+    # 返回完整資訊
+    return {
+        "answer": answer,
+        "source_documents": source_docs,
+        "stats": {
+            "retrieval_time": round(retrieval_time, 3),
+            "rerank_time": round(rerank_time, 3) if enable_reranker else 0,
+            "llm_time": round(llm_time, 3),
+            "total_time": round(total_time, 3),
+            "num_sources": len(source_docs),
+            "reranker_enabled": enable_reranker
+        },
+        "full_prompt": full_prompt
+    }
+
+
+def query(qa_chain, question: str):
+    """查詢 RAG 系統（簡化版）"""
+    
+    print(f"❓ 問題：{question}\n")
+    
+    # 執行查詢
+    response = qa_chain.invoke({"query": question})
+    
+    # 提取答案
+    answer = response['result']
+    
+    # 清理 LaTeX 符號
+    answer = clean_latex_symbols(answer)
+    
+    source_docs = response['source_documents']
+    
+    print(f"💡 答案：")
+    print(f"{answer}\n")
+    
+    print(f"📖 參考來源 ({len(source_docs)} 個)：")
+    for i, doc in enumerate(source_docs, 1):
+        content = doc.page_content[:150] + "..." if len(doc.page_content) > 150 else doc.page_content
+        print(f"   [{i}] {content}")
+        print(f"       來源：{doc.metadata.get('source', '未知')}\n")
+    
+    return answer, source_docs
+
+
+def get_available_models() -> List[str]:
+    """獲取可用的 Ollama 模型列表"""
+    try:
+        import subprocess
+        result = subprocess.run(['ollama', 'list'], capture_output=True, text=True)
+        if result.returncode == 0:
+            lines = result.stdout.strip().split('\n')[1:]  # 跳過標題行
+            models = [line.split()[0] for line in lines if line.strip()]
+            return models
+        return []
+    except Exception:
+        return []
+
+
+if __name__ == "__main__":
+    print("="*60)
+    print("🐾 動物用藥專家系統 - RAG 查詢測試")
+    print("="*60 + "\n")
+    
+    try:
+        # 載入 RAG Chain
+        qa_chain = load_rag_chain()
+        
+        # 測試問題
+        test_questions = [
+            "效美素-100 的適應症是什麼？",
+            "哪些藥品可以治療豬的呼吸道疾病？",
+            "安止可乾粉注射劑的主要成分是什麼？",
+            "請問人類可以使用這些藥品嗎？"  # 測試幻覺防止
+        ]
+        
+        for i, question in enumerate(test_questions, 1):
+            print(f"\n{'='*60}")
+            print(f"測試 {i}/{len(test_questions)}")
+            print(f"{'='*60}\n")
+            
+            # 使用進階查詢測試
+            result = query_with_stats(qa_chain, question, return_full_prompt=True)
+            
+            print(f"💡 答案：{result['answer']}")
+            print(f"\n📊 效能統計：")
+            print(f"   - 檢索時間：{result['stats']['retrieval_time']} 秒")
+            print(f"   - 生成時間：{result['stats']['llm_time']} 秒")
+            print(f"   - 總時間：{result['stats']['total_time']} 秒")
+            print(f"   - 來源數量：{result['stats']['num_sources']} 個")
+            
+    except Exception as e:
+        print(f"\n❌ 發生錯誤：{str(e)}")
+        print("\n💡 請確認：")
+        print("   1. 是否已執行 ingest.py 建立索引？")
+        print("   2. Ollama 服務是否正在運行？")
+        print("   3. 模型是否已安裝？")
+

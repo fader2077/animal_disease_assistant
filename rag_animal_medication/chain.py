@@ -7,10 +7,12 @@ RAG 查詢管線 (Chain)
 4. 串聯 RetrievalQA chain
 5. 提供進階查詢功能（自訂參數、效能統計）
 6. [V4] 整合 Reranker 重排序模型
+7. [V5] 口語化提示詞 + 反轉錄防偵測
 """
 
 import time
 import re
+import os
 from typing import Dict, List, Tuple, Optional
 from langchain_community.vectorstores import FAISS
 from langchain_community.embeddings import OllamaEmbeddings
@@ -281,6 +283,40 @@ def get_available_models() -> List[str]:
         return []
     except Exception:
         return []
+
+
+# =============================================================================
+# [V5] 跨模態反轉錄防偵測
+# =============================================================================
+
+async def anti_detect_transform(text: str, lang: str = "zh") -> str:
+    """
+    跨模態文字自然化：text → TTS 音訊 → Whisper 反轉錄。
+    經過「文字→語音→文字」二次轉換後，文字的機率分佈會趨近人類口述，
+    大幅降低被 DetectGPT 等 AI 內容檢測器標記的機率。
+
+    Args:
+        text: 原始 AI 生成的文字
+        lang: 語言代碼
+
+    Returns:
+        經過反轉錄後的「自然化」文字
+    """
+    import tempfile
+    from modules.tts.tts_service import synthesize_edge
+    from modules.stt.whisper_service import transcribe
+
+    # Step 1: 文字 → 語音
+    audio_path = await synthesize_edge(text, lang=lang)
+
+    try:
+        # Step 2: 語音 → 文字（反轉錄）
+        result = transcribe(audio_path, source_lang=lang)
+        return result["text"]
+    finally:
+        # 清理暫存音訊
+        if os.path.exists(audio_path):
+            os.remove(audio_path)
 
 
 if __name__ == "__main__":

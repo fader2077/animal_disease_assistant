@@ -1,15 +1,19 @@
 """
-FastAPI Backend V4 - Advanced RAG System
+FastAPI Backend V5 - Multilingual Multimodal RAG System
 Features:
 - [V3] Streaming response & Database persistence
 - [V4] Reranker for enhanced accuracy
 - [V4] Agent + Multi-Tool support (RAG, Web Search, Calculator)
 - [V4] Dynamic knowledge base management (File Upload)
+- [V5] Multilingual STT (Whisper) - Speech input in Indonesian/Vietnamese/Filipino
+- [V5] Multilingual TTS (Edge-TTS + XTTS-v2 Voice Cloning)
+- [V5] Anti-detection cross-modal transform
 """
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Depends, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any, AsyncGenerator
 from contextlib import asynccontextmanager
@@ -22,16 +26,22 @@ import json
 import sys
 import os
 import uuid
+import tempfile
+import glob
 
 # Add parent directory to path
 parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(parent_dir)
 os.chdir(parent_dir)
 
-from chain import load_rag_chain, query_with_stats, get_available_models, PROMPT_TEMPLATE
+from chain import load_rag_chain, query_with_stats, get_available_models, PROMPT_TEMPLATE, anti_detect_transform
 from agent_tools import create_animal_drug_agent, query_agent
 from knowledge_manager import get_knowledge_manager
 from config import *
+
+# [V5] Multimodal modules - lazy loaded
+whisper_service = None
+tts_service = None
 
 # ============================================================================
 # Database Setup
@@ -268,7 +278,9 @@ async def stream_rag_response(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan event handler"""
-    print("🚀 Starting RAG Animal Medication Expert System API V4...")
+    global whisper_service, tts_service
+
+    print("🚀 Starting Multilingual Multimodal RAG System API V5...")
     print("📊 Initializing database...")
     print("✅ Database initialized")
     
@@ -289,13 +301,37 @@ async def lifespan(app: FastAPI):
         print("✅ Knowledge Manager initialized")
     else:
         print("⚠️ Knowledge Manager initialization failed")
+
+    # [V5] Lazy import multimodal modules
+    print("🎤 Preparing STT module (lazy load on first use)...")
+    try:
+        from modules.stt import whisper_service as ws
+        whisper_service = ws
+        print("✅ STT module ready")
+    except Exception as e:
+        print(f"⚠️ STT module import failed: {e}")
+
+    print("🔊 Preparing TTS module (lazy load on first use)...")
+    try:
+        from modules.tts import tts_service as ts
+        tts_service = ts
+        print("✅ TTS module ready")
+    except Exception as e:
+        print(f"⚠️ TTS module import failed: {e}")
+
+    # Ensure media directories exist
+    os.makedirs("generated_media", exist_ok=True)
+    os.makedirs("voice_samples", exist_ok=True)
     
     print("\n" + "="*60)
-    print("🎯 V4 Features:")
+    print("🎯 V5 Features:")
     print("  - [V3] Streaming + Database")
     print("  - [V4] Reranker (BGE-Reranker-Base)")
     print("  - [V4] Agent (RAG + Web Search + Calculator)")
     print("  - [V4] Dynamic Knowledge Upload")
+    print("  - [V5] 🎤 Multilingual STT (Whisper large-v3)")
+    print("  - [V5] 🔊 Multilingual TTS (Edge-TTS + XTTS-v2)")
+    print("  - [V5] 🌏 Languages: 印尼語/越南語/菲律賓語/中文/English")
     print("="*60 + "\n")
     print(f"✨ Server ready at http://localhost:8002")
     
@@ -303,13 +339,14 @@ async def lifespan(app: FastAPI):
     
     # Cleanup on shutdown
     print("\n🛑 Shutting down server...")
+    # Clean up old generated media (older than 1 hour)
+    _cleanup_old_media()
     print("✅ Cleanup completed")
-    print(f"📖 API Docs at http://localhost:8002/docs\n")
 
 app = FastAPI(
-    title="動物用藥專家系統 API V4",
-    description="Advanced RAG System with Reranker, Agent & Dynamic Upload",
-    version="4.0.0",
+    title="動物用藥專家系統 API V5 - 多語系多模態",
+    description="Multilingual Multimodal RAG System: STT (Whisper) + RAG + TTS (Edge-TTS/XTTS-v2)",
+    version="5.0.0",
     lifespan=lifespan
 )
 
@@ -692,6 +729,370 @@ async def send_message(
         raise HTTPException(status_code=500, detail=str(e))
 
 # ============================================================================
+# [V5] Multilingual Speech-to-Text Endpoints
+# ============================================================================
+
+@app.post("/api/speech/transcribe")
+async def speech_transcribe(
+    audio: UploadFile = File(...),
+    source_lang: Optional[str] = Form(None),
+):
+    """
+    [V5] 上傳音訊進行多語系語音辨識（STT）。
+    支援印尼語、越南語、菲律賓語、中文、英文等。
+
+    - audio: 音訊檔案（wav/mp3/m4a/webm）
+    - source_lang: 來源語言代碼（可選，None=自動偵測）
+    """
+    if whisper_service is None:
+        raise HTTPException(status_code=503, detail="STT 模組未載入")
+
+    content = await audio.read()
+    suffix = os.path.splitext(audio.filename or ".wav")[1]
+    tmp_path = whisper_service.save_upload_to_temp(content, suffix=suffix)
+
+    try:
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(
+            None, whisper_service.transcribe, tmp_path, source_lang
+        )
+        return {
+            "success": True,
+            "text": result["text"],
+            "language": result["language"],
+            "language_probability": result["language_probability"],
+            "duration": result["duration"],
+            "segments": result["segments"],
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"語音辨識失敗: {str(e)}")
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+@app.post("/api/speech/query")
+async def speech_query(
+    audio: UploadFile = File(...),
+    target_lang: str = Form("zh"),
+    tts_engine: str = Form("edge-tts"),
+    voice_id: Optional[str] = Form(None),
+    use_agent: bool = Form(False),
+    enable_reranker: bool = Form(False),
+):
+    """
+    [V5] 一站式語音查詢：語音輸入 → 轉錄 → RAG 查詢 → TTS 語音回覆。
+
+    - audio: 移工的語音錄音
+    - target_lang: 回覆語言（id/vi/tl/zh/en）
+    - tts_engine: TTS 引擎（edge-tts / xtts-v2）
+    - voice_id: XTTS-v2 語音樣本 ID（可選）
+    - use_agent: 是否使用 Agent 模式
+    """
+    import time as _time
+    pipeline_start = _time.time()
+
+    if whisper_service is None:
+        raise HTTPException(status_code=503, detail="STT 模組未載入")
+    if tts_service is None:
+        raise HTTPException(status_code=503, detail="TTS 模組未載入")
+
+    # Step 1: Save uploaded audio
+    content = await audio.read()
+    suffix = os.path.splitext(audio.filename or ".wav")[1]
+    tmp_path = whisper_service.save_upload_to_temp(content, suffix=suffix)
+
+    try:
+        # Step 2: Whisper STT
+        stt_start = _time.time()
+        loop = asyncio.get_event_loop()
+        stt_result = await loop.run_in_executor(
+            None, whisper_service.transcribe, tmp_path, None
+        )
+        stt_time = _time.time() - stt_start
+
+        question_text = stt_result["text"]
+        detected_lang = stt_result["language"]
+
+        if not question_text.strip():
+            return {
+                "success": False,
+                "error": "無法辨識語音內容，請重新錄製",
+                "detected_lang": detected_lang,
+            }
+
+        # Step 3: RAG Query
+        rag_start = _time.time()
+
+        if use_agent and agent_executor is not None:
+            rag_result = await loop.run_in_executor(
+                None, query_agent, agent_executor, question_text
+            )
+            answer_text = rag_result["answer"]
+            sources = rag_result.get("sources", [])
+            rag_stats = rag_result.get("stats", {})
+        elif rag_chain is not None:
+            rag_result = await loop.run_in_executor(
+                None,
+                query_with_stats,
+                rag_chain,
+                question_text,
+                False,
+                enable_reranker,
+                current_config["rerank_top_k"],
+            )
+            answer_text = rag_result["answer"]
+            sources = [
+                {"content": d.page_content, "file": d.metadata.get("source", "Unknown")}
+                for d in rag_result["source_documents"]
+            ]
+            rag_stats = rag_result["stats"]
+        else:
+            raise HTTPException(status_code=503, detail="RAG 系統未初始化")
+
+        rag_time = _time.time() - rag_start
+
+        # Step 4: TTS — generate reply audio in target language
+        tts_start = _time.time()
+        # If target_lang != zh, we need to translate the answer first
+        tts_text = answer_text
+
+        reference_audio = None
+        if tts_engine == "xtts-v2" and voice_id:
+            reference_audio = os.path.join("voice_samples", voice_id)
+            if not os.path.exists(reference_audio):
+                reference_audio = None
+                tts_engine = "edge-tts"  # fallback
+
+        audio_output_path = await tts_service.synthesize(
+            text=tts_text,
+            lang=target_lang,
+            engine=tts_engine,
+            reference_audio=reference_audio,
+        )
+        tts_time = _time.time() - tts_start
+
+        total_time = _time.time() - pipeline_start
+
+        # Build audio URL
+        audio_filename = os.path.basename(audio_output_path)
+
+        return {
+            "success": True,
+            "transcription": {
+                "text": question_text,
+                "language": detected_lang,
+                "language_probability": stt_result["language_probability"],
+            },
+            "answer": {
+                "text": answer_text,
+                "audio_url": f"/api/media/{audio_filename}",
+                "target_lang": target_lang,
+                "tts_engine": tts_engine,
+            },
+            "sources": sources,
+            "stats": {
+                "stt_time": round(stt_time, 3),
+                "rag_time": round(rag_time, 3),
+                "tts_time": round(tts_time, 3),
+                "total_time": round(total_time, 3),
+                **rag_stats,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"語音查詢管線失敗: {str(e)}")
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+# ============================================================================
+# [V5] Text-to-Speech Endpoints
+# ============================================================================
+
+@app.post("/api/tts/synthesize")
+async def tts_synthesize(
+    text: str = Form(...),
+    lang: str = Form("zh"),
+    engine: str = Form("edge-tts"),
+    voice_id: Optional[str] = Form(None),
+):
+    """
+    [V5] 文字轉語音合成。
+
+    - text: 要合成的文字
+    - lang: 目標語言代碼
+    - engine: "edge-tts" 或 "xtts-v2"
+    - voice_id: XTTS-v2 的語音樣本檔名
+    """
+    if tts_service is None:
+        raise HTTPException(status_code=503, detail="TTS 模組未載入")
+
+    reference_audio = None
+    if engine == "xtts-v2" and voice_id:
+        reference_audio = os.path.join("voice_samples", voice_id)
+        if not os.path.exists(reference_audio):
+            raise HTTPException(status_code=404, detail=f"語音樣本不存在: {voice_id}")
+
+    try:
+        output_path = await tts_service.synthesize(
+            text=text, lang=lang, engine=engine, reference_audio=reference_audio
+        )
+        audio_filename = os.path.basename(output_path)
+        return {
+            "success": True,
+            "audio_url": f"/api/media/{audio_filename}",
+            "lang": lang,
+            "engine": engine,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"TTS 合成失敗: {str(e)}")
+
+
+@app.get("/api/tts/languages")
+async def tts_languages():
+    """[V5] 取得支援的語言及語音列表"""
+    if tts_service is None:
+        raise HTTPException(status_code=503, detail="TTS 模組未載入")
+
+    return {
+        "languages": tts_service.get_supported_languages(),
+        "voices": tts_service.get_available_voices(),
+    }
+
+
+# ============================================================================
+# [V5] Voice Sample Management (for XTTS-v2 cloning)
+# ============================================================================
+
+@app.post("/api/voice/upload")
+async def upload_voice_sample(
+    file: UploadFile = File(...),
+    name: Optional[str] = Form(None),
+):
+    """
+    [V5] 上傳農場主語音樣本（用於 XTTS-v2 語音克隆）。
+    建議長度 5-10 秒，格式 WAV。
+    """
+    allowed_ext = {".wav", ".mp3", ".m4a", ".flac"}
+    ext = os.path.splitext(file.filename or ".wav")[1].lower()
+    if ext not in allowed_ext:
+        raise HTTPException(status_code=400, detail=f"不支援的格式: {ext}")
+
+    os.makedirs("voice_samples", exist_ok=True)
+    filename = name or f"voice_{uuid.uuid4().hex[:8]}{ext}"
+    save_path = os.path.join("voice_samples", filename)
+
+    content = await file.read()
+    with open(save_path, "wb") as f:
+        f.write(content)
+
+    return {
+        "success": True,
+        "voice_id": filename,
+        "size_bytes": len(content),
+        "message": f"語音樣本已儲存: {filename}",
+    }
+
+
+@app.get("/api/voice/list")
+async def list_voice_samples():
+    """[V5] 列出所有已上傳的語音樣本"""
+    samples = []
+    voice_dir = "voice_samples"
+    if os.path.exists(voice_dir):
+        for f in os.listdir(voice_dir):
+            if f.startswith("."):
+                continue
+            fpath = os.path.join(voice_dir, f)
+            if os.path.isfile(fpath):
+                samples.append({
+                    "voice_id": f,
+                    "size_bytes": os.path.getsize(fpath),
+                })
+    return {"samples": samples}
+
+
+@app.delete("/api/voice/{voice_id}")
+async def delete_voice_sample(voice_id: str):
+    """[V5] 刪除語音樣本"""
+    # Sanitize: prevent path traversal
+    safe_name = os.path.basename(voice_id)
+    fpath = os.path.join("voice_samples", safe_name)
+    if not os.path.exists(fpath):
+        raise HTTPException(status_code=404, detail="語音樣本不存在")
+    os.remove(fpath)
+    return {"success": True, "message": f"已刪除: {safe_name}"}
+
+
+# ============================================================================
+# [V5] Media File Serving
+# ============================================================================
+
+@app.get("/api/media/{filename}")
+async def serve_media(filename: str):
+    """[V5] 提供生成的音訊/影片檔案下載"""
+    safe_name = os.path.basename(filename)
+    fpath = os.path.join("generated_media", safe_name)
+    if not os.path.exists(fpath):
+        raise HTTPException(status_code=404, detail="檔案不存在")
+
+    ext = os.path.splitext(safe_name)[1].lower()
+    media_types = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".mp4": "video/mp4",
+        ".webm": "audio/webm",
+        ".ogg": "audio/ogg",
+    }
+    return FileResponse(fpath, media_type=media_types.get(ext, "application/octet-stream"))
+
+
+# ============================================================================
+# [V5] Anti-Detection Endpoint
+# ============================================================================
+
+@app.post("/api/anti-detect")
+async def anti_detect(
+    text: str = Form(...),
+    lang: str = Form("zh"),
+):
+    """
+    [V5] 跨模態反轉錄防偵測：text → TTS → Whisper → 自然化文字。
+    用於將 AI 生成文字轉化為更接近人類口述的文字。
+    """
+    try:
+        result = await anti_detect_transform(text, lang=lang)
+        return {
+            "success": True,
+            "original": text,
+            "transformed": result,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"反轉錄轉換失敗: {str(e)}")
+
+
+def _cleanup_old_media(max_age_hours: int = 1):
+    """清理超過指定時間的生成媒體檔案"""
+    import time as _time
+    media_dir = "generated_media"
+    if not os.path.exists(media_dir):
+        return
+    now = _time.time()
+    for f in os.listdir(media_dir):
+        if f.startswith("."):
+            continue
+        fpath = os.path.join(media_dir, f)
+        if os.path.isfile(fpath) and (now - os.path.getmtime(fpath)) > max_age_hours * 3600:
+            try:
+                os.remove(fpath)
+            except OSError:
+                pass
+
+
+# ============================================================================
 # Legacy Endpoints
 # ============================================================================
 
@@ -699,14 +1100,18 @@ async def send_message(
 async def root():
     """Root endpoint"""
     return {
-        "message": "🐾 動物用藥專家系統 API V4",
-        "version": "4.0.0",
+        "message": "🐾 動物用藥專家系統 API V5 - 多語系多模態",
+        "version": "5.0.0",
         "features": [
             "Streaming Response",
             "Database Persistence",
             "Reranker (BGE-Reranker-Base)",
             "Agent (RAG + Web Search + Calculator)",
-            "Dynamic Knowledge Upload"
+            "Dynamic Knowledge Upload",
+            "[V5] Multilingual STT (Whisper large-v3)",
+            "[V5] Multilingual TTS (Edge-TTS + XTTS-v2)",
+            "[V5] Voice Cloning",
+            "[V5] Anti-Detection Transform",
         ],
         "endpoints": {
             "docs": "/docs",
@@ -714,7 +1119,15 @@ async def root():
             "knowledge_stats": "/api/knowledge/stats",
             "agent_query": "/api/agent/query",
             "chat_sessions": "/api/chats",
-            "query": "/api/query"
+            "query": "/api/query",
+            "speech_transcribe": "/api/speech/transcribe",
+            "speech_query": "/api/speech/query",
+            "tts_synthesize": "/api/tts/synthesize",
+            "tts_languages": "/api/tts/languages",
+            "voice_upload": "/api/voice/upload",
+            "voice_list": "/api/voice/list",
+            "media": "/api/media/{filename}",
+            "anti_detect": "/api/anti-detect",
         }
     }
 
@@ -725,7 +1138,9 @@ async def health_check():
         "status": "healthy",
         "rag_chain_loaded": rag_chain is not None,
         "agent_loaded": agent_executor is not None,
-        "knowledge_manager_loaded": knowledge_manager is not None
+        "knowledge_manager_loaded": knowledge_manager is not None,
+        "stt_loaded": whisper_service is not None,
+        "tts_loaded": tts_service is not None,
     }
 
 @app.get("/api/config")

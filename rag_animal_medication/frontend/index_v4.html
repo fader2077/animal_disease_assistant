@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>🐾 動物用藥小貼士 V4 - Reranker + Agent + Upload</title>
+    <title>🐾 動物用藥小貼士 V5 - 多語系多模態 RAG</title>
 
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
@@ -136,6 +136,14 @@
                             <span class="text-xs">Agent:</span>
                             <span :class="systemHealth.agent_loaded ? 'text-green-300' : 'text-red-300'">
                                 {{ systemHealth.agent_loaded ? '✅' : '❌' }}
+                            </span>
+                            <span class="text-xs">STT:</span>
+                            <span :class="systemHealth.stt_loaded ? 'text-green-300' : 'text-red-300'">
+                                {{ systemHealth.stt_loaded ? '🎤' : '❌' }}
+                            </span>
+                            <span class="text-xs">TTS:</span>
+                            <span :class="systemHealth.tts_loaded ? 'text-green-300' : 'text-red-300'">
+                                {{ systemHealth.tts_loaded ? '🔊' : '❌' }}
                             </span>
                         </div>
 
@@ -319,6 +327,23 @@
                                                 {{ message.content }}
                                             </p>
 
+                                            <!-- Audio Playback (V5) -->
+                                            <div v-if="message.audio_url" class="mt-2 flex items-center space-x-2">
+                                                <button @click="playAudio(message.audio_url)"
+                                                    class="inline-flex items-center px-3 py-1 bg-indigo-100 text-indigo-700 rounded-full text-xs font-semibold hover:bg-indigo-200 transition">
+                                                    🔊 播放語音
+                                                </button>
+                                                <audio :ref="'audio_' + index" :src="message.audio_url" class="hidden"></audio>
+                                            </div>
+                                            <!-- TTS on demand for assistant messages -->
+                                            <div v-else-if="message.role === 'assistant' && !message.streaming" class="mt-2">
+                                                <button @click="synthesizeSpeech(message.content, index)"
+                                                    :disabled="message.ttsLoading"
+                                                    class="inline-flex items-center px-3 py-1 bg-gray-100 text-gray-600 rounded-full text-xs hover:bg-gray-200 transition disabled:opacity-50">
+                                                    {{ message.ttsLoading ? '⏳ 生成中...' : '🔊 朗讀' }}
+                                                </button>
+                                            </div>
+
                                             <!-- Stats (for assistant messages) -->
                                             <div v-if="message.stats && message.role === 'assistant'"
                                                 class="mt-3 pt-3 border-t border-gray-200 text-xs text-gray-600 space-y-1">
@@ -489,9 +514,43 @@
                             </label>
                         </div>
 
+                        <!-- Language Selector -->
+                        <div class="mb-3 flex flex-wrap items-center gap-3">
+                            <div class="flex items-center space-x-2 bg-indigo-100 rounded-lg p-2">
+                                <span class="text-sm font-semibold text-indigo-700">🌐 語言：</span>
+                                <select v-model="targetLang" class="text-sm bg-white border border-indigo-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                    <option value="zh">繁體中文</option>
+                                    <option value="en">English</option>
+                                    <option value="id">Bahasa Indonesia</option>
+                                    <option value="vi">Tiếng Việt</option>
+                                    <option value="tl">Filipino</option>
+                                    <option value="th">ภาษาไทย</option>
+                                    <option value="my">မြန်မာ</option>
+                                </select>
+                            </div>
+                            <div class="flex items-center space-x-2 bg-orange-100 rounded-lg p-2">
+                                <span class="text-sm font-semibold text-orange-700">🔊 TTS：</span>
+                                <select v-model="ttsEngine" class="text-sm bg-white border border-orange-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-orange-500">
+                                    <option value="edge-tts">Edge-TTS (雲端)</option>
+                                    <option value="xtts-v2">XTTS-v2 (語音複製)</option>
+                                </select>
+                            </div>
+                            <label class="flex items-center space-x-2 bg-pink-100 rounded-lg p-2 cursor-pointer">
+                                <input type="checkbox" v-model="autoPlayTTS" class="form-checkbox text-pink-600">
+                                <span class="text-sm font-semibold text-pink-700">🔈 自動朗讀</span>
+                            </label>
+                        </div>
+
                         <!-- Input Box -->
                         <div class="flex space-x-2">
-                            <input v-model="userInput" @keyup.enter="sendMessage" type="text" placeholder="請輸入您的問題..."
+                            <!-- Mic Button -->
+                            <button @click="toggleRecording" :disabled="isLoading"
+                                :class="['px-4 py-3 rounded-lg font-semibold transition', isRecording ? 'bg-red-500 text-white animate-pulse' : 'bg-gray-200 text-gray-700 hover:bg-gray-300']"
+                                :title="isRecording ? '停止錄音' : '語音輸入'">
+                                {{ isRecording ? '⏹️' : '🎤' }}
+                            </button>
+                            <input v-model="userInput" @keyup.enter="sendMessage" type="text"
+                                :placeholder="isRecording ? '🎤 錄音中...' : '請輸入您的問題...'"
                                 :disabled="isLoading"
                                 class="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100">
                             <button @click="sendMessage" :disabled="isLoading || !userInput.trim()"
@@ -845,6 +904,16 @@
                     systemHealth: null,
                     knowledgeStats: null,
 
+                    // V5 Multimodal
+                    targetLang: 'zh',
+                    ttsEngine: 'edge-tts',
+                    autoPlayTTS: false,
+                    isRecording: false,
+                    mediaRecorder: null,
+                    audioChunks: [],
+                    voiceSamples: [],
+                    supportedLanguages: {},
+
                     // Toast
                     toast: {
                         show: false,
@@ -860,6 +929,7 @@
                 await this.checkSystemHealth();
                 await this.loadKnowledgeStats();
                 await this.loadAvailableModels();  // Load Ollama models
+                await this.loadSupportedLanguages();  // V5: Load TTS languages
 
                 // Auto-select first session or create new
                 if (this.chatSessions.length > 0) {
@@ -1546,6 +1616,175 @@
                         return JSON.stringify(ctx).substring(0, 200) + '...';
                     }
                     return String(ctx).substring(0, 200);
+                },
+
+                // ============ V5 Voice & TTS Methods ============
+                async toggleRecording() {
+                    if (this.isRecording) {
+                        this.stopRecording();
+                    } else {
+                        this.startRecording();
+                    }
+                },
+
+                async startRecording() {
+                    try {
+                        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                        this.mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+                        this.audioChunks = [];
+
+                        this.mediaRecorder.ondataavailable = (event) => {
+                            if (event.data.size > 0) {
+                                this.audioChunks.push(event.data);
+                            }
+                        };
+
+                        this.mediaRecorder.onstop = async () => {
+                            stream.getTracks().forEach(track => track.stop());
+                            const audioBlob = new Blob(this.audioChunks, { type: 'audio/webm' });
+                            await this.sendVoiceQuery(audioBlob);
+                        };
+
+                        this.mediaRecorder.start();
+                        this.isRecording = true;
+                        this.showToast('info', '🎤 開始錄音...');
+                    } catch (error) {
+                        console.error('Failed to start recording:', error);
+                        this.showToast('error', '無法存取麥克風：' + error.message);
+                    }
+                },
+
+                stopRecording() {
+                    if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
+                        this.mediaRecorder.stop();
+                        this.isRecording = false;
+                        this.showToast('info', '⏹️ 錄音結束，正在處理...');
+                    }
+                },
+
+                async sendVoiceQuery(audioBlob) {
+                    this.isLoading = true;
+                    try {
+                        const formData = new FormData();
+                        formData.append('file', audioBlob, 'recording.webm');
+                        formData.append('target_lang', this.targetLang);
+                        formData.append('tts_engine', this.ttsEngine);
+                        if (this.activeSessionId) {
+                            formData.append('session_id', this.activeSessionId);
+                        }
+
+                        const response = await axios.post(`${this.apiBaseUrl}/speech/query`, formData, {
+                            headers: { 'Content-Type': 'multipart/form-data' },
+                            timeout: 120000
+                        });
+
+                        const data = response.data;
+
+                        // Add user message (transcribed text)
+                        this.currentMessages.push({
+                            role: 'user',
+                            content: `🎤 ${data.transcribed_text || '(語音輸入)'}`,
+                            timestamp: new Date().toISOString()
+                        });
+
+                        // Add assistant message with audio
+                        this.currentMessages.push({
+                            role: 'assistant',
+                            content: data.answer || data.text,
+                            audio_url: data.audio_url || null,
+                            stats: data.stats || null,
+                            sources: data.sources || [],
+                            timestamp: new Date().toISOString()
+                        });
+
+                        // Auto-play if enabled
+                        if (this.autoPlayTTS && data.audio_url) {
+                            this.$nextTick(() => {
+                                this.playAudio(data.audio_url);
+                            });
+                        }
+
+                        this.scrollToBottom();
+                        this.showToast('success', '🎤 語音查詢完成');
+                    } catch (error) {
+                        console.error('Voice query failed:', error);
+                        this.showToast('error', '語音查詢失敗：' + (error.response?.data?.detail || error.message));
+                    } finally {
+                        this.isLoading = false;
+                    }
+                },
+
+                playAudio(url) {
+                    try {
+                        const audio = new Audio(url);
+                        audio.play().catch(err => {
+                            console.error('Audio playback failed:', err);
+                            this.showToast('error', '播放失敗：' + err.message);
+                        });
+                    } catch (error) {
+                        console.error('Audio creation failed:', error);
+                    }
+                },
+
+                async synthesizeSpeech(text, messageIndex) {
+                    const message = this.currentMessages[messageIndex];
+                    if (!message) return;
+                    this.$set ? this.$set(message, 'ttsLoading', true) : (message.ttsLoading = true);
+
+                    try {
+                        const response = await axios.post(`${this.apiBaseUrl}/tts/synthesize`, {
+                            text: text.substring(0, 1000),
+                            lang: this.targetLang,
+                            engine: this.ttsEngine
+                        });
+
+                        if (response.data.audio_url) {
+                            message.audio_url = response.data.audio_url;
+                            message.ttsLoading = false;
+                            this.playAudio(response.data.audio_url);
+                        }
+                    } catch (error) {
+                        console.error('TTS failed:', error);
+                        message.ttsLoading = false;
+                        this.showToast('error', 'TTS 合成失敗：' + (error.response?.data?.detail || error.message));
+                    }
+                },
+
+                async loadSupportedLanguages() {
+                    try {
+                        const response = await axios.get(`${this.apiBaseUrl}/tts/languages`);
+                        this.supportedLanguages = response.data;
+                    } catch (error) {
+                        console.error('Failed to load TTS languages:', error);
+                    }
+                },
+
+                async loadVoiceSamples() {
+                    try {
+                        const response = await axios.get(`${this.apiBaseUrl}/voice/list`);
+                        this.voiceSamples = response.data.voices || [];
+                    } catch (error) {
+                        console.error('Failed to load voice samples:', error);
+                    }
+                },
+
+                async uploadVoiceSample(event) {
+                    const file = event.target.files[0];
+                    if (!file) return;
+
+                    const formData = new FormData();
+                    formData.append('file', file);
+                    formData.append('name', file.name.replace(/\.[^.]+$/, ''));
+
+                    try {
+                        const response = await axios.post(`${this.apiBaseUrl}/voice/upload`, formData, {
+                            headers: { 'Content-Type': 'multipart/form-data' }
+                        });
+                        this.showToast('success', '✅ 語音樣本已上傳');
+                        await this.loadVoiceSamples();
+                    } catch (error) {
+                        this.showToast('error', '上傳失敗：' + (error.response?.data?.detail || error.message));
+                    }
                 },
 
                 showToast(type, message) {

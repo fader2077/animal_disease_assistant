@@ -51,3 +51,24 @@ htmlcov/
 # Temp files
 *.tmp
 *.bak
+
+# Generated media (audio/video outputs)
+generated_media/
+!generated_media/.gitkeep
+
+# Voice samples (user-uploaded)
+voice_samples/
+!voice_samples/.gitkeep
+
+# Audio/Video files
+*.wav
+*.mp3
+*.mp4
+*.webm
+*.m4a
+*.ogg
+*.flac
+
+# Whisper / HuggingFace model cache
+.cache/
+huggingface/

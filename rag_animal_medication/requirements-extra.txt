@@ -1,0 +1,11 @@
+# 選用功能
+-r requirements.txt
+# 重排序
+torch
+transformers
+sentencepiece
+# 語音辨識
+faster-whisper
+# 舊版 Streamlit 介面 (app.py)
+streamlit
+# XTTS-v2 語音複製另需 coqui-tts，與上面的 transformers 版本可能衝突，建議裝在獨立環境

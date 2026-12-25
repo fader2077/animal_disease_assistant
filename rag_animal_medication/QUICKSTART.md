@@ -4,7 +4,7 @@
 
 ### Step 1: 確認環境
 ```bash
-# 檢查 Python 版本 (需要 3.9+)
+# 檢查 Python 版本 (需要 3.11)
 python --version
 
 # 檢查 Ollama 是否安裝
@@ -13,11 +13,11 @@ ollama --version
 
 ### Step 2: 安裝模型
 ```bash
-# 下載 LLM 模型 (約 4GB)
-ollama pull llama3
+# 嵌入模型 (約 1.2GB)
+ollama pull bge-m3
 
-# 下載嵌入模型 (約 274MB)
-ollama pull nomic-embed-text
+# 回答問題與代理模式的模型 (約 5.2GB)
+ollama pull qwen3:8b
 ```
 
 ### Step 3: 安裝 Python 套件
@@ -26,15 +26,15 @@ cd rag_animal_medication
 pip install -r requirements.txt
 ```
 
-### Step 4: 建立索引
+### Step 4: 啟動
 ```bash
-python ingest.py
+cd backend
+python -m uvicorn main_v4:app --host 127.0.0.1 --port 8002
 ```
 
-### Step 5: 啟動 Web 介面
-```bash
-streamlit run app.py
-```
+接著用瀏覽器開啟 <http://localhost:8002/app>。
+
+索引已附在專案裡。更換 `knowledge_base/` 的資料或嵌入模型後，才需要執行 `python ingest.py` 重建。
 
 ## 🎯 測試問題
 

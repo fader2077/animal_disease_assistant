@@ -21,6 +21,7 @@ from langchain_community.document_loaders import (
 )
 from langchain_community.vectorstores import FAISS
 from langchain_ollama import OllamaEmbeddings
+from config import EMBEDDING_MODEL
 
 
 # 設定路徑
@@ -41,7 +42,7 @@ class KnowledgeBaseManager:
             faiss_index_path: FAISS 索引路徑
         """
         self.faiss_index_path = faiss_index_path
-        self.embeddings = OllamaEmbeddings(model="nomic-embed-text:latest")
+        self.embeddings = OllamaEmbeddings(model=EMBEDDING_MODEL)
         
         # 載入現有索引
         try:

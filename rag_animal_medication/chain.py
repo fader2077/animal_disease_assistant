@@ -18,6 +18,8 @@ from langchain_community.vectorstores import FAISS
 from langchain_ollama import OllamaEmbeddings, OllamaLLM
 from langchain_core.prompts import PromptTemplate
 from langchain_core.documents import Document
+from config import EMBEDDING_MODEL, LLM_MAX_TOKENS, LLM_MODEL, LLM_TEMPERATURE, PROMPT_TEMPLATE
+from dose_guard import NOTICE, guard, unanswerable
 
 # 設定路徑
 FAISS_INDEX_PATH = "faiss_index"
@@ -64,26 +66,6 @@ def clean_latex_symbols(text: str) -> str:
     
     return text
 
-# RAG 核心提示詞 (Prompt Template)
-# 這是控制 LLM 行為、防止產生幻覺、並確保回答嚴謹性的關鍵提示詞
-PROMPT_TEMPLATE = """[INST]
-你是一個專業、嚴謹的動物用藥專家助理。
-請只根據下方提供的「上下文」來回答「使用者的問題」。
-如果「上下文」中沒有足夠資訊回答問題，請直接說「根據我現有的資料，無法回答這個問題。」
-絕對不可以捏造「上下文」中不存在的資訊。
-
-**重要：請用純文字回答，不要使用任何特殊符號或格式標記，例如：**
-- 不要使用 LaTeX 符號（如 boxed, frac, sqrt 等）
-- 不要使用 Markdown 特殊符號（如 ** 、## 等，除非是列點或必要格式）
-- 直接以自然語言回答
-
-上下文:
-{context}
-
-使用者的問題:
-{question}
-[/INST]"""
-
 class RAGChain:
     """
     LCEL 封裝的 RAG 查詢鏈。
@@ -110,9 +92,20 @@ class RAGChain:
         }
 
 
+def complete_template(template: str) -> str:
+    """補上自訂提示詞缺少的佔位符，否則檢索資料或問題不會送進模型；其他大括號視為一般文字。"""
+    template = template.replace("{", "{{").replace("}", "}}")
+    template = template.replace("{{context}}", "{context}").replace("{{question}}", "{question}")
+    if "{context}" not in template:
+        template += "\n\n參考資料：\n{context}"
+    if "{question}" not in template:
+        template += "\n\n問題：{question}"
+    return template
+
+
 def load_rag_chain(
-    model_name: str = "deepseek-r1:8b-llama-distill-q4_K_M",
-    temperature: float = 0.7,
+    model_name: str = LLM_MODEL,
+    temperature: float = LLM_TEMPERATURE,
     retrieval_k: int = 5,
     custom_prompt: str = None,
     enable_reranker: bool = False,
@@ -136,7 +129,7 @@ def load_rag_chain(
     
     # Step 1: 初始化 Embeddings
     print("   📊 初始化嵌入模型...")
-    embeddings = OllamaEmbeddings(model="nomic-embed-text:latest")
+    embeddings = OllamaEmbeddings(model=EMBEDDING_MODEL)
     
     # Step 2: 載入 FAISS 索引
     print(f"   📚 載入 FAISS 索引 from {FAISS_INDEX_PATH}...")
@@ -150,12 +143,14 @@ def load_rag_chain(
     print(f"   🤖 初始化 Ollama LLM ({model_name}, temp={temperature})...")
     llm = OllamaLLM(
         model=model_name,
-        temperature=temperature
+        temperature=temperature,
+        num_ctx=8192 + 1024 * max(0, retrieval_k - 5),  # 每張許可證最長約 1,400 字
+        num_predict=LLM_MAX_TOKENS
     )
     
     # Step 4: 建立提示詞模板
     print("   📝 建立提示詞模板...")
-    template = custom_prompt if custom_prompt else PROMPT_TEMPLATE
+    template = complete_template(custom_prompt or PROMPT_TEMPLATE)
     prompt = PromptTemplate(
         template=template,
         input_variables=["context", "question"]
@@ -210,34 +205,29 @@ def query_with_stats(
             print(f"   🔄 Reranker 已啟用：{len(docs)} 份文件（耗時 {rerank_time:.3f}s）")
         except Exception as e:
             print(f"   ⚠️ Reranker 執行失敗：{str(e)}，使用原始結果")
+            enable_reranker = False  # 讓統計反映實際情況
     
     # 記錄 LLM 生成開始時間
     llm_start = time.time()
     
-    # 執行查詢（統一透過 RAGChain 介面）
-    if enable_reranker:
-        # 重排序後手動構建上下文並呼叫 LLM
-        context = "\n\n".join([doc.page_content for doc in docs])
-        prompt_text = PROMPT_TEMPLATE.replace("{context}", context).replace("{question}", question)
-        answer = qa_chain.llm.invoke(prompt_text)
-        source_docs = docs
-    else:
-        # 使用標準 RAGChain
-        response = qa_chain.invoke({"query": question})
-        answer = response['result']
-        source_docs = response['source_documents']
+    # 用已檢索（並重排序）的文件產生回答
+    source_docs = docs
+    context = "\n\n".join(doc.page_content for doc in docs)
+    prompt_text = qa_chain.prompt.format(context=context, question=question)
+    # 只問劑量或停藥期而資料沒有記載時，不必問模型
+    answer = NOTICE if unanswerable(question, context) else qa_chain.llm.invoke(prompt_text)
     
     llm_time = time.time() - llm_start
     total_time = retrieval_time + rerank_time + llm_time
     
     # 清理答案中的 LaTeX 符號
-    answer = clean_latex_symbols(answer)
+    answer = clean_latex_symbols(answer) or "模型沒有在長度上限內答完，請再問一次。"
+
+    # 資料沒有的劑量與停藥期不給使用者看
+    answer, dose_withheld = guard(answer, question, context)
     
     # 建構完整提示詞（如果需要）
-    full_prompt = None
-    if return_full_prompt:
-        context = "\n\n".join([doc.page_content for doc in source_docs])
-        full_prompt = PROMPT_TEMPLATE.format(context=context, question=question)
+    full_prompt = prompt_text if return_full_prompt else None
     
     # 返回完整資訊
     return {
@@ -249,7 +239,8 @@ def query_with_stats(
             "llm_time": round(llm_time, 3),
             "total_time": round(total_time, 3),
             "num_sources": len(source_docs),
-            "reranker_enabled": enable_reranker
+            "reranker_enabled": enable_reranker,
+            "dose_withheld": dose_withheld
         },
         "full_prompt": full_prompt
     }

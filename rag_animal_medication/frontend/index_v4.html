@@ -856,7 +856,7 @@
         createApp({
             data() {
                 return {
-                    apiBaseUrl: 'http://localhost:8002/api',
+                    apiBaseUrl: '/api',
                     chatSessions: [],
                     activeSessionId: null,
                     currentMessages: [],
@@ -883,8 +883,8 @@
 
                     // Configuration
                     config: {
-                        model: 'deepseek-r1:8b-llama-distill-q4_K_M',
-                        temperature: 0.7,
+                        model: 'qwen3:8b',
+                        temperature: 0,
                         topK: 5,
                         rerankTopK: 3,
                         systemPrompt: '你是一位專業的動物用藥專家。請根據知識庫內容回答問題。\n\n請用繁體中文回答，並保持專業且易懂的語調。',
@@ -944,7 +944,7 @@
                 // ============ System Methods ============
                 async checkSystemHealth() {
                     try {
-                        const response = await axios.get('http://localhost:8002/health');
+                        const response = await axios.get('/health');
                         this.systemHealth = response.data;
                         console.log('??System health check:', this.systemHealth);
                     } catch (error) {
@@ -1219,13 +1219,17 @@
 
                         const reader = response.body.getReader();
                         const decoder = new TextDecoder();
+                        let buffer = '';
 
                         while (true) {
                             const { done, value } = await reader.read();
                             if (done) break;
 
-                            const chunk = decoder.decode(value);
-                            const lines = chunk.split('\n').filter(line => line.trim());
+                            // 一行 JSON 可能分成多次送達，留下未完成的部分
+                            buffer += decoder.decode(value, { stream: true });
+                            const parts = buffer.split('\n');
+                            buffer = parts.pop();
+                            const lines = parts.filter(line => line.trim());
 
                             for (const line of lines) {
                                 try {
@@ -1499,8 +1503,8 @@
                 resetConfig() {
                     if (confirm('確定要重新建立知識庫索引嗎？')) {
                         this.config = {
-                            model: 'deepseek-r1:8b-llama-distill-q4_K_M',
-                            temperature: 0.7,
+                            model: 'qwen3:8b',
+                            temperature: 0,
                             topK: 5,
                             rerankTopK: 3,
                             systemPrompt: this.defaultPrompt,

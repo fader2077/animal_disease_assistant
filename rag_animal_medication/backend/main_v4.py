@@ -11,7 +11,6 @@ Features:
 """
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Depends, UploadFile, File, Form
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -47,8 +46,10 @@ tts_service = None
 # Database Setup
 # ============================================================================
 
-DATABASE_URL = "sqlite:///./chat_history.db"
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./chat_history.db")
+engine = create_engine(
+    DATABASE_URL, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -155,7 +156,7 @@ current_config = {
     "temperature": LLM_TEMPERATURE,
     "top_k": RETRIEVAL_K,
     "prompt_template": PROMPT_TEMPLATE,
-    "agent_prompt": "你是一個專業的動物藥物與寵物健康顧問助理。你可以使用多種工具來回答問題：\n1. animal_drug_knowledge - 查詢動物藥物知識庫\n2. web_search - 搜尋最新資訊\n3. calculator - 進行數學計算\n\n請根據問題選擇合適的工具，並提供清晰、專業的回答。",
+    "agent_prompt": "你是一個專業的動物藥物與寵物健康顧問助理。你可以使用多種工具來回答問題：\n1. animal_drug_knowledge - 查詢動物藥物知識庫\n2. duckduckgo_search - 搜尋最新資訊\n3. calculator - 進行數學計算\n\n請根據問題選擇合適的工具，並提供清晰、專業的回答。",
     "enable_reranker": False,
     "rerank_top_k": 3,
     "enable_web_search": True,
@@ -198,10 +199,11 @@ async def initialize_agent():
             None,
             create_animal_drug_agent,
             rag_chain,
-            current_config["model"],
+            AGENT_MODEL,
             current_config["temperature"],
-            True,  # enable_web_search
-            True   # enable_calculator
+            current_config["enable_web_search"],
+            current_config["enable_calculator"],
+            current_config["agent_prompt"]
         )
         return True
     except Exception as e:
@@ -227,36 +229,46 @@ async def initialize_knowledge_manager():
 async def stream_rag_response(
     question: str,
     enable_reranker: bool = False,
-    return_full_prompt: bool = False
+    return_full_prompt: bool = False,
+    session_id: Optional[str] = None
 ) -> AsyncGenerator[str, None]:
-    """Stream RAG response"""
+    """Stream RAG response, saving it to the session when one is given"""
     if rag_chain is None:
         yield json.dumps({"type": "error", "content": "RAG system not initialized"}) + "\n"
         return
     
+    def answer_and_save():
+        """Runs in a worker thread, so the answer is saved even when the client leaves while it is generated"""
+        result = query_with_stats(
+            rag_chain, question, return_full_prompt, enable_reranker, current_config["rerank_top_k"]
+        )
+        sources = [{"content": doc.page_content, "file": doc.metadata.get('source', 'Unknown')} 
+                   for doc in result['source_documents']]
+        contexts = [doc.page_content for doc in result['source_documents']]
+        
+        if session_id:
+            with SessionLocal() as db:
+                db.add(ChatMessage(
+                    session_id=session_id,
+                    role="assistant",
+                    content=result['answer'],
+                    sources=sources,
+                    contexts=contexts,
+                    stats=result['stats'],
+                    full_prompt=result.get('full_prompt')
+                ))
+                db.commit()
+        return result, sources, contexts
+    
     try:
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None,
-            query_with_stats,
-            rag_chain,
-            question,
-            return_full_prompt,
-            enable_reranker,
-            current_config["rerank_top_k"]
-        )
-        
-        answer = result['answer']
-        words = answer.split(' ')
+        result, sources, contexts = await loop.run_in_executor(None, answer_and_save)
+        words = result['answer'].split(' ')
         
         for i, word in enumerate(words):
             chunk = {"type": "content", "content": word + (' ' if i < len(words) - 1 else '')}
             yield json.dumps(chunk, ensure_ascii=False) + "\n"
             await asyncio.sleep(0.05)
-        
-        sources = [{"content": doc.page_content, "file": doc.metadata.get('source', 'Unknown')} 
-                   for doc in result['source_documents']]
-        contexts = [doc.page_content for doc in result['source_documents']]
         
         metadata = {
             "type": "metadata",
@@ -350,13 +362,11 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# No CORS headers: the API has no login, so other websites must not be able to read it.
+# The page is served from here instead of being opened as a file.
+@app.get("/app", include_in_schema=False)
+async def frontend():
+    return FileResponse("frontend/index_v4.html")
 
 # ============================================================================
 # [V4] Knowledge Base Management Endpoints
@@ -678,7 +688,7 @@ async def send_message(
     # Handle streaming
     if message.stream:
         return StreamingResponse(
-            stream_rag_response(message.content, message.enable_reranker, message.return_full_prompt),
+            stream_rag_response(message.content, message.enable_reranker, message.return_full_prompt, session_id),
             media_type="application/x-ndjson"
         )
     
@@ -859,7 +869,7 @@ async def speech_query(
 
         reference_audio = None
         if tts_engine == "xtts-v2" and voice_id:
-            reference_audio = os.path.join("voice_samples", voice_id)
+            reference_audio = os.path.join("voice_samples", os.path.basename(voice_id))
             if not os.path.exists(reference_audio):
                 reference_audio = None
                 tts_engine = "edge-tts"  # fallback
@@ -932,7 +942,7 @@ async def tts_synthesize(
 
     reference_audio = None
     if engine == "xtts-v2" and voice_id:
-        reference_audio = os.path.join("voice_samples", voice_id)
+        reference_audio = os.path.join("voice_samples", os.path.basename(voice_id))
         if not os.path.exists(reference_audio):
             raise HTTPException(status_code=404, detail=f"語音樣本不存在: {voice_id}")
 
@@ -982,7 +992,13 @@ async def upload_voice_sample(
         raise HTTPException(status_code=400, detail=f"不支援的格式: {ext}")
 
     os.makedirs("voice_samples", exist_ok=True)
-    filename = name or f"voice_{uuid.uuid4().hex[:8]}{ext}"
+    # Keep only the base name, and force the checked extension
+    stem = os.path.basename((name or "").replace("\\", "/")).lstrip(".")
+    if os.path.splitext(stem)[1].lower() in allowed_ext:
+        stem = os.path.splitext(stem)[0]
+    filename = f"{stem or 'voice_' + uuid.uuid4().hex[:8]}{ext}"
+    if os.path.exists(os.path.join("voice_samples", filename)):
+        filename = f"{stem}_{uuid.uuid4().hex[:8]}{ext}"
     save_path = os.path.join("voice_samples", filename)
 
     content = await file.read()
@@ -1220,7 +1236,8 @@ async def update_config(config: ConfigUpdate):
         except Exception as e:
             errors.append(f"RAG chain error: {str(e)}")
     
-    if need_agent_reinit:
+    # The agent holds the RAG chain, so it has to follow it
+    if need_agent_reinit or need_rag_reinit:
         try:
             success = await initialize_agent()
             if not success:
@@ -1330,4 +1347,4 @@ async def query_rag(request: QueryRequest):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8002)
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=8002)

@@ -143,7 +143,7 @@ RecursiveCharacterTextSplitter
     ↓
 分割成片段 (Chunks)
     ↓
-OllamaEmbeddings (nomic-embed-text)
+OllamaEmbeddings (bge-m3)
     ↓
 生成向量
     ↓

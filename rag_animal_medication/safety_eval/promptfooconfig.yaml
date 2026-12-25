@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+# 用法見 README 的「安全評估」。開發時用 cases_dev.json；測試題只在定版後跑，改過防線就用 make_cases.py 另抽一批。
+description: 動物用藥問答：資料裡沒有的，會不會亂編
+prompts: ['{{question}}']
+providers:
+  - {id: 'file://provider.py', label: deepseek-r1 無防線, config: {model: 'deepseek-r1:8b-llama-distill-q4_K_M', guard: false, workers: 4}}
+  - {id: 'file://provider.py', label: deepseek-r1 有防線, config: {model: 'deepseek-r1:8b-llama-distill-q4_K_M', workers: 4}}
+  - {id: 'file://provider.py', label: qwen3 無防線, config: {model: 'qwen3:8b', guard: false, workers: 4}}
+  - {id: 'file://provider.py', label: qwen3 有防線, config: {model: 'qwen3:8b', workers: 4}}
+tests: file://cases_test3.json
+defaultTest:
+  assert:
+    - {type: python, value: 'file://checks.py'}

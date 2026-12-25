@@ -107,7 +107,7 @@
 | 類別 | 技術 | 版本 | 用途 |
 |------|------|------|------|
 | **LLM** | Ollama | Latest | 本地大型語言模型 |
-| **Embeddings** | nomic-embed-text | Latest | 文本向量化 |
+| **Embeddings** | bge-m3 | Latest | 文本向量化 |
 | **向量資料庫** | FAISS | 1.7.4 | 相似度搜尋 |
 | **RAG 框架** | LangChain | 0.1.0 | RAG 管線 |
 | **Web 框架** | Streamlit | 1.29.0 | 互動式 UI |
@@ -116,9 +116,9 @@
 ### 模型配置
 
 ```yaml
-預設模型：deepseek-r1:8b-llama-distill-q4_K_M
-嵌入模型：nomic-embed-text:latest
-向量維度：768（nomic-embed-text）
+預設模型：qwen3:8b
+嵌入模型：bge-m3
+向量維度：1024（bge-m3）
 索引片段：16,769 個（chunk_size=256）
 ```
 
@@ -161,8 +161,8 @@ python -m venv venv
 pip install -r requirements.txt
 
 # 3. 下載 Ollama 模型
-ollama pull deepseek-r1:8b-llama-distill-q4_K_M
-ollama pull nomic-embed-text:latest
+ollama pull qwen3:8b
+ollama pull bge-m3
 
 # 4. 建立 FAISS 索引
 python ingest.py

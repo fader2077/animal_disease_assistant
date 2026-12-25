@@ -50,7 +50,7 @@
     ↓
 [Prompt Template + Context]
     ↓
-[Ollama LLM (llama3)]
+[Ollama LLM (deepseek-r1:8b)]
     ↓
 [生成答案 + 來源]
     ↓
@@ -63,10 +63,10 @@
 |------|----------|------|
 | **資料攝入** | LangChain DirectoryLoader | 批次讀取知識庫檔案 |
 | | RecursiveCharacterTextSplitter | 文件切割 (chunk_size=256, overlap=32) |
-| | OllamaEmbeddings | 文字向量化 (nomic-embed-text) |
+| | OllamaEmbeddings | 文字向量化 (bge-m3) |
 | | FAISS | 向量索引建立與儲存 |
 | **查詢處理** | FAISS | 向量相似度搜尋 |
-| | Ollama (llama3) | 本地 LLM 推論 |
+| | Ollama (deepseek-r1:8b) | 本地 LLM 推論 |
 | | PromptTemplate | 結構化提示詞 |
 | | RetrievalQA | RAG 管線整合 |
 | **使用者介面** | Streamlit | Web UI |
@@ -95,10 +95,10 @@ ollama --version
 
 ```bash
 # 下載 LLM 模型
-ollama pull llama3
+ollama pull deepseek-r1:8b-llama-distill-q4_K_M
 
 # 下載嵌入模型
-ollama pull nomic-embed-text
+ollama pull bge-m3
 ```
 
 ### 4. 安裝 Python 相依套件
@@ -208,7 +208,7 @@ chunks = text_splitter.split_documents(documents)
 ```python
 from langchain_community.embeddings import OllamaEmbeddings
 
-embeddings = OllamaEmbeddings(model="nomic-embed-text")
+embeddings = OllamaEmbeddings(model="bge-m3")
 ```
 
 #### 工具: FAISS
@@ -238,7 +238,7 @@ db = FAISS.load_local(
 from langchain_community.llms import Ollama
 
 llm = Ollama(
-    model="llama3",
+    model="deepseek-r1:8b-llama-distill-q4_K_M",
     temperature=0.1  # 降低隨機性
 )
 ```
@@ -437,7 +437,7 @@ retriever=db.as_retriever(
 
 ```python
 llm = Ollama(
-    model="llama3",
+    model="deepseek-r1:8b-llama-distill-q4_K_M",
     temperature=0.1  # 0.0-1.0, 越低越保守
 )
 ```
@@ -461,8 +461,8 @@ ollama list
 **解決方案**:
 ```bash
 # 下載所需模型
-ollama pull llama3
-ollama pull nomic-embed-text
+ollama pull deepseek-r1:8b-llama-distill-q4_K_M
+ollama pull bge-m3
 ```
 
 ### 問題 3: 記憶體不足

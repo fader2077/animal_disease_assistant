@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 import agent_tools
 from chain import complete_template
@@ -39,3 +39,29 @@ def test_custom_prompts_always_receive_the_context_and_question():
         "只依資料回答\n\n參考資料：\n資料\n\n問題：問題"
     )
     assert complete_template("{context}{question}") == "{context}{question}"
+    assert complete_template('{context}{question} 用 {"答案": 1} 格式').format(context="甲", question="乙") == (
+        '甲乙 用 {"答案": 1} 格式'
+    )
+
+
+def test_a_failed_tool_call_does_not_count_as_grounding():
+    call = {"name": "duckduckgo_search", "args": {}, "id": "1"}
+    messages = [
+        AIMessage(content="", tool_calls=[call]),
+        ToolMessage(content="Error: duckduckgo_search is not a valid tool", tool_call_id="1"),
+        AIMessage(content="編造的答案"),
+    ]
+    graph = SimpleNamespace(invoke=lambda _: {"messages": messages})
+    lookup = SimpleNamespace(name="animal_drug_knowledge", invoke=lambda args: "查到")
+    assert agent_tools.AgentWrapper(graph, [lookup]).invoke({"input": "甲藥？"})["output"] == "查到"
+
+
+def test_inline_reasoning_is_removed():
+    call = {"name": "calculator", "args": {}, "id": "1"}
+    messages = [
+        AIMessage(content="", tool_calls=[call]),
+        ToolMessage(content="計算結果: 1+1 = 2", tool_call_id="1"),
+        AIMessage(content="<think>想一想</think>答案是 2"),
+    ]
+    graph = SimpleNamespace(invoke=lambda _: {"messages": messages})
+    assert agent_tools.AgentWrapper(graph, [agent_tools.calculator]).invoke({"input": "1+1"})["output"] == "答案是 2"

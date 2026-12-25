@@ -92,7 +92,9 @@ class RAGChain:
 
 
 def complete_template(template: str) -> str:
-    """補上自訂提示詞缺少的佔位符，否則檢索資料或問題不會送進模型。"""
+    """補上自訂提示詞缺少的佔位符，否則檢索資料或問題不會送進模型；其他大括號視為一般文字。"""
+    template = template.replace("{", "{{").replace("}", "}}")
+    template = template.replace("{{context}}", "{context}").replace("{{question}}", "{question}")
     if "{context}" not in template:
         template += "\n\n參考資料：\n{context}"
     if "{question}" not in template:
@@ -141,7 +143,7 @@ def load_rag_chain(
     llm = OllamaLLM(
         model=model_name,
         temperature=temperature,
-        num_ctx=8192
+        num_ctx=8192 + 1024 * max(0, retrieval_k - 5)  # 每張許可證最長約 1,400 字
     )
     
     # Step 4: 建立提示詞模板
@@ -201,6 +203,7 @@ def query_with_stats(
             print(f"   🔄 Reranker 已啟用：{len(docs)} 份文件（耗時 {rerank_time:.3f}s）")
         except Exception as e:
             print(f"   ⚠️ Reranker 執行失敗：{str(e)}，使用原始結果")
+            enable_reranker = False  # 讓統計反映實際情況
     
     # 記錄 LLM 生成開始時間
     llm_start = time.time()

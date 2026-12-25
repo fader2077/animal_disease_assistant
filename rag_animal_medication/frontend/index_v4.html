@@ -856,7 +856,7 @@
         createApp({
             data() {
                 return {
-                    apiBaseUrl: 'http://localhost:8002/api',
+                    apiBaseUrl: '/api',
                     chatSessions: [],
                     activeSessionId: null,
                     currentMessages: [],
@@ -944,7 +944,7 @@
                 // ============ System Methods ============
                 async checkSystemHealth() {
                     try {
-                        const response = await axios.get('http://localhost:8002/health');
+                        const response = await axios.get('/health');
                         this.systemHealth = response.data;
                         console.log('??System health check:', this.systemHealth);
                     } catch (error) {

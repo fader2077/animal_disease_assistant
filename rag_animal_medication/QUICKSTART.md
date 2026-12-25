@@ -35,7 +35,7 @@ cd backend
 python -m uvicorn main_v4:app --host 127.0.0.1 --port 8002
 ```
 
-接著用瀏覽器開啟 `frontend/index_v4.html`。
+接著用瀏覽器開啟 <http://localhost:8002/app>。
 
 索引已附在專案裡。更換 `knowledge_base/` 的資料或嵌入模型後，才需要執行 `python ingest.py` 重建。
 

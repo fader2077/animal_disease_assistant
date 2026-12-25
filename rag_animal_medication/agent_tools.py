@@ -7,6 +7,7 @@ Agent Tools Module - Multi-Tool Agent for RAG System (LangGraph v1.x)
 4. 建立 LangGraph ReAct Agent 進行多工具協作
 """
 
+import re
 from typing import Optional, Type, Any, List
 from langchain_core.tools import BaseTool, tool
 from langchain_core.callbacks.manager import CallbackManagerForToolRun
@@ -127,7 +128,7 @@ class AgentWrapper:
         for msg in reversed(messages):
             if isinstance(msg, AIMessage):
                 if not getattr(msg, "tool_calls", None):
-                    output = msg.content
+                    output = re.sub(r"<think>.*?</think>", "", msg.content, flags=re.S).strip()
                     break
 
         # Build intermediate_steps list compatible with old format
@@ -144,8 +145,9 @@ class AgentWrapper:
 
                     intermediate_steps.append((_FakeAction(tc["name"], tc["args"]), obs))
 
-        # 模型沒有使用任何工具時，答案沒有依據（實測會編造適應症與成分），改用知識庫回答
-        if not intermediate_steps:
+        # 沒有任何工具成功回傳結果時，答案沒有依據（實測會編造適應症與成分），改用知識庫回答
+        if not any(action.tool in self._tools and obs and not obs.startswith(("❌", "計算錯誤", "Error"))
+                   for action, obs in intermediate_steps):
             output = self._tools["animal_drug_knowledge"].invoke({"query": question})
             intermediate_steps.append((_FakeAction("animal_drug_knowledge", {"query": question}), output))
 

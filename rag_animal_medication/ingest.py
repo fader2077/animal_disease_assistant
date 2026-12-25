@@ -27,6 +27,7 @@ from config import (
 # 每張許可證的第一行，例如：藥品「效美素-100」(英文名稱: ...),許可證字號為動物藥入字第F0709號。
 LICENCE_START = re.compile(r"^藥品「.*,許可證字號為", re.MULTILINE)
 BATCH_SIZE = 256
+MAX_LICENCE = 2000  # 資料中最長的許可證約 1,400 字；更長的表示後面接了其他文字
 
 
 def split_text(text: str) -> list[str]:
@@ -38,7 +39,10 @@ def split_text(text: str) -> list[str]:
     if not starts:
         return splitter.split_text(text)
     licences = [text[a:b].strip() for a, b in zip(starts, starts[1:] + [len(text)])]
-    return splitter.split_text(text[: starts[0]]) + licences
+    chunks = splitter.split_text(text[: starts[0]])
+    for licence in licences:
+        chunks += [licence] if len(licence) <= MAX_LICENCE else splitter.split_text(licence)
+    return chunks
 
 
 def load_chunks(path: str = KNOWLEDGE_BASE_PATH) -> list[Document]:
@@ -48,9 +52,14 @@ def load_chunks(path: str = KNOWLEDGE_BASE_PATH) -> list[Document]:
         for name in sorted(files):
             if name.lower().endswith(".txt"):
                 source = os.path.join(root, name)
-                with open(source, encoding="utf-8") as f:
-                    for chunk in split_text(f.read()):
-                        chunks.setdefault(chunk, Document(page_content=chunk, metadata={"source": source}))
+                try:
+                    with open(source, encoding="utf-8-sig") as f:
+                        text = f.read()
+                except (OSError, UnicodeDecodeError) as e:
+                    print(f"⚠️ 略過 {source}：{e}（檔案必須是 UTF-8）")
+                    continue
+                for chunk in split_text(text):
+                    chunks.setdefault(chunk, Document(page_content=chunk, metadata={"source": source}))
     return list(chunks.values())
 
 

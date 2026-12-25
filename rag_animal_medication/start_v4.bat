@@ -18,7 +18,7 @@ timeout /t 2 /nobreak >nul
 
 REM 開啟前端
 echo [2/2] 開啟前端介面...
-start "" "frontend\index_v4.html"
+start "" "http://localhost:8002/app"
 
 echo.
 echo ========================================

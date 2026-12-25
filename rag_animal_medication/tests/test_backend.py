@@ -1,6 +1,7 @@
 """後端 API，使用假的檢索器與語言模型，不需要 Ollama。"""
 
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -55,10 +56,31 @@ def test_streamed_answers_are_saved(client):
     assert saved[1]["sources"][0]["file"] == "a.txt"
 
 
-@pytest.mark.parametrize("name", ["../../evil", "/tmp/evil", "..\\evil", "evil.py"])
+@pytest.mark.parametrize("name", ["../../evil", "/tmp/evil", "..\\evil", "evil.mp3"])
 def test_voice_samples_stay_in_their_folder(client, tmp_path, name):
     response = client.post("/api/voice/upload", files={"file": ("a.wav", b"RIFF")}, data={"name": name})
     assert response.json()["voice_id"] == "evil.wav"
     assert [p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()] == [
         "voice_samples/evil.wav"
     ]
+
+
+def test_voice_names_with_dots_do_not_collide(client):
+    def upload(name):
+        files = {"file": ("a.wav", b"RIFF")}
+        return client.post("/api/voice/upload", files=files, data={"name": name}).json()["voice_id"]
+
+    assert [upload("Dr. Lin"), upload("Dr. Wang.wav")] == ["Dr. Lin.wav", "Dr. Wang.wav"]
+    assert upload("Dr. Lin") != "Dr. Lin.wav"
+
+
+def test_the_page_is_served_here_and_other_sites_get_no_access():
+    response = TestClient(main_v4.app).get("/app", headers={"Origin": "https://example.com"})
+    assert response.status_code == 200 and "<html" in response.text
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_a_failed_reranker_is_reported(client, monkeypatch):
+    monkeypatch.setitem(sys.modules, "reranker", None)
+    body = client.post("/api/query", json={"question": "甲藥？", "enable_reranker": True}).json()
+    assert body["stats"]["reranker_enabled"] is False

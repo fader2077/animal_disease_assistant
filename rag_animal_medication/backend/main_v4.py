@@ -11,7 +11,6 @@ Features:
 """
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Depends, UploadFile, File, Form
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -48,7 +47,9 @@ tts_service = None
 # ============================================================================
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./chat_history.db")
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+engine = create_engine(
+    DATABASE_URL, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -236,38 +237,33 @@ async def stream_rag_response(
         yield json.dumps({"type": "error", "content": "RAG system not initialized"}) + "\n"
         return
     
-    try:
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None,
-            query_with_stats,
-            rag_chain,
-            question,
-            return_full_prompt,
-            enable_reranker,
-            current_config["rerank_top_k"]
+    def answer_and_save():
+        """Runs in a worker thread, so the answer is saved even when the client leaves while it is generated"""
+        result = query_with_stats(
+            rag_chain, question, return_full_prompt, enable_reranker, current_config["rerank_top_k"]
         )
-        
-        answer = result['answer']
         sources = [{"content": doc.page_content, "file": doc.metadata.get('source', 'Unknown')} 
                    for doc in result['source_documents']]
         contexts = [doc.page_content for doc in result['source_documents']]
         
-        # Save before sending, so the answer survives a client that disconnects midway
         if session_id:
             with SessionLocal() as db:
                 db.add(ChatMessage(
                     session_id=session_id,
                     role="assistant",
-                    content=answer,
+                    content=result['answer'],
                     sources=sources,
                     contexts=contexts,
                     stats=result['stats'],
                     full_prompt=result.get('full_prompt')
                 ))
                 db.commit()
-        
-        words = answer.split(' ')
+        return result, sources, contexts
+    
+    try:
+        loop = asyncio.get_event_loop()
+        result, sources, contexts = await loop.run_in_executor(None, answer_and_save)
+        words = result['answer'].split(' ')
         
         for i, word in enumerate(words):
             chunk = {"type": "content", "content": word + (' ' if i < len(words) - 1 else '')}
@@ -366,13 +362,11 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# No CORS headers: the API has no login, so other websites must not be able to read it.
+# The page is served from here instead of being opened as a file.
+@app.get("/app", include_in_schema=False)
+async def frontend():
+    return FileResponse("frontend/index_v4.html")
 
 # ============================================================================
 # [V4] Knowledge Base Management Endpoints
@@ -999,8 +993,12 @@ async def upload_voice_sample(
 
     os.makedirs("voice_samples", exist_ok=True)
     # Keep only the base name, and force the checked extension
-    stem = os.path.splitext(os.path.basename((name or "").replace("\\", "/")))[0].lstrip(".")
+    stem = os.path.basename((name or "").replace("\\", "/")).lstrip(".")
+    if os.path.splitext(stem)[1].lower() in allowed_ext:
+        stem = os.path.splitext(stem)[0]
     filename = f"{stem or 'voice_' + uuid.uuid4().hex[:8]}{ext}"
+    if os.path.exists(os.path.join("voice_samples", filename)):
+        filename = f"{stem}_{uuid.uuid4().hex[:8]}{ext}"
     save_path = os.path.join("voice_samples", filename)
 
     content = await file.read()

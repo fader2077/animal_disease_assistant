@@ -28,3 +28,14 @@ def test_repeated_chunks_are_loaded_once(tmp_path):
     (tmp_path / "a.txt").write_text(LICENCES, encoding="utf-8")
     (tmp_path / "b.txt").write_text(LICENCES, encoding="utf-8")
     assert len(load_chunks(str(tmp_path))) == 2
+
+
+def test_text_after_a_licence_does_not_make_a_huge_chunk():
+    assert max(map(len, split_text(LICENCES + "很長的說明文字。" * 1000))) <= 256
+
+
+def test_byte_order_marks_and_unreadable_files(tmp_path):
+    (tmp_path / "a.txt").write_text(LICENCES, encoding="utf-8-sig")
+    (tmp_path / "b.txt").write_bytes("繁體中文".encode("big5"))
+    first, second = load_chunks(str(tmp_path))
+    assert first.page_content.startswith("藥品「甲藥」") and "治療肺炎" in first.page_content

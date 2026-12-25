@@ -37,13 +37,6 @@ echo ""
 
 # 下載 Ollama 模型
 echo "[4/4] 下載 Ollama 模型..."
-echo "正在下載 deepseek-r1:8b-llama-distill-q4_K_M 模型（約 4.9GB）..."
-ollama pull deepseek-r1:8b-llama-distill-q4_K_M
-if [ $? -ne 0 ]; then
-    echo "[錯誤] deepseek-r1:8b-llama-distill-q4_K_M 模型下載失敗！"
-    exit 1
-fi
-echo ""
 echo "正在下載 bge-m3 模型（約 1.2GB）..."
 ollama pull bge-m3
 if [ $? -ne 0 ]; then
@@ -51,7 +44,7 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 echo ""
-echo "正在下載 qwen3:8b 模型（約 5.2GB，代理模式使用）..."
+echo "正在下載 qwen3:8b 模型（約 5.2GB）..."
 ollama pull qwen3:8b
 if [ $? -ne 0 ]; then
     echo "[錯誤] qwen3:8b 模型下載失敗！"

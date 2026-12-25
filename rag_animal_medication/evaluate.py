@@ -7,9 +7,9 @@
 """
 
 import numpy as np
-from sklearn.metrics.pairwise import cosine_similarity
-from langchain_community.embeddings import OllamaEmbeddings
+from langchain_ollama import OllamaEmbeddings
 from chain import load_rag_chain
+from config import EMBEDDING_MODEL
 
 # 標準答案 (Ground Truth)
 # 您可以根據實際需求編寫更多測試問題和標準答案
@@ -40,11 +40,11 @@ def calculate_similarity(text1: str, text2: str, embeddings) -> float:
         相似度分數 (0-1)
     """
     # 將文字轉換為向量
-    vec1 = np.array(embeddings.embed_query(text1)).reshape(1, -1)
-    vec2 = np.array(embeddings.embed_query(text2)).reshape(1, -1)
+    vec1 = np.array(embeddings.embed_query(text1))
+    vec2 = np.array(embeddings.embed_query(text2))
     
     # 計算餘弦相似度
-    similarity = cosine_similarity(vec1, vec2)[0][0]
+    similarity = float(vec1 @ vec2 / (np.linalg.norm(vec1) * np.linalg.norm(vec2)))
     return similarity
 
 def evaluate_rag_system():
@@ -60,7 +60,7 @@ def evaluate_rag_system():
     
     # 初始化嵌入模型
     print("🔢 初始化嵌入模型...")
-    embeddings = OllamaEmbeddings(model="nomic-embed-text")
+    embeddings = OllamaEmbeddings(model=EMBEDDING_MODEL)
     
     print("\n" + "="*70)
     print("開始評估...")

@@ -17,6 +17,7 @@ from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from langgraph.prebuilt import create_react_agent
 from pydantic import BaseModel, Field
 from chain import query_with_stats, clean_latex_symbols
+from config import AGENT_MODEL, LLM_TEMPERATURE
 
 
 # ============================================================================
@@ -88,7 +89,7 @@ def calculator(expression: str) -> str:
     try:
         # Only allow safe numeric operations
         allowed = set("0123456789+-*/().% ")
-        if not all(c in allowed for c in expression):
+        if not all(c in allowed for c in expression) or "**" in expression:
             return "計算錯誤: 只允許基本數學運算符號"
         result = eval(expression, {"__builtins__": {}}, {})  # nosec: restricted
         return f"計算結果: {expression} = {result}"
@@ -99,6 +100,12 @@ def calculator(expression: str) -> str:
 # ============================================================================
 # Agent Wrapper — wraps LangGraph CompiledGraph to keep same call interface
 # ============================================================================
+
+class _FakeAction:
+    def __init__(self, name, inp):
+        self.tool = name
+        self.tool_input = inp
+
 
 class AgentWrapper:
     """
@@ -135,13 +142,23 @@ class AgentWrapper:
                             obs = later_msg.content
                             break
 
-                    class _FakeAction:
-                        def __init__(self, name, inp):
-                            self.tool = name
-                            self.tool_input = inp
                     intermediate_steps.append((_FakeAction(tc["name"], tc["args"]), obs))
 
+        # 模型沒有使用任何工具時，答案沒有依據（實測會編造適應症與成分），改用知識庫回答
+        if not intermediate_steps:
+            output = self._tools["animal_drug_knowledge"].invoke({"query": question})
+            intermediate_steps.append((_FakeAction("animal_drug_knowledge", {"query": question}), output))
+
         return {"output": output, "intermediate_steps": intermediate_steps}
+
+
+# 不論提示詞是否自訂都會附加
+GROUNDING_RULES = (
+    "\n\n規則：\n"
+    "- 藥品資訊只能來自工具結果，不可補充工具沒有提到的用途、分類、劑量或注意事項。\n"
+    "- 成分名稱照工具結果的原文，不要自行翻譯。\n"
+    "- 工具查無資料時，直接說明查無資料。"
+)
 
 
 # ============================================================================
@@ -150,10 +167,11 @@ class AgentWrapper:
 
 def create_animal_drug_agent(
     qa_chain,
-    model_name: str = "deepseek-r1:8b-llama-distill-q4_K_M",
-    temperature: float = 0.7,
+    model_name: str = AGENT_MODEL,
+    temperature: float = LLM_TEMPERATURE,
     enable_web_search: bool = True,
-    enable_calculator: bool = True
+    enable_calculator: bool = True,
+    system_prompt: Optional[str] = None
 ) -> "AgentWrapper":
     """建立動物用藥多工具 Agent (LangGraph v2)
 
@@ -163,6 +181,7 @@ def create_animal_drug_agent(
         temperature: LLM 溫度
         enable_web_search: 是否啟用網路搜尋
         enable_calculator: 是否啟用計算器
+        system_prompt: 自訂代理提示詞（可選）
 
     Returns:
         AgentWrapper instance (same interface as old AgentExecutor)
@@ -171,7 +190,7 @@ def create_animal_drug_agent(
     print("🤖 建立 Agent 系統 (LangGraph)...")
 
     # LangGraph requires a ChatModel (tool-calling)
-    chat_llm = ChatOllama(model=model_name, temperature=temperature)
+    chat_llm = ChatOllama(model=model_name, temperature=temperature, num_ctx=8192)
 
     # Build tools list
     tools: List[BaseTool] = []
@@ -196,13 +215,14 @@ def create_animal_drug_agent(
         tools.append(calculator)
         print("   ✅ Calculator 工具已加入")
 
-    system_prompt = (
+    system_prompt = system_prompt or (
         "你是一個專業的動物用藥專家助理。請使用可用工具回答問題。\n"
         "動物用藥問題優先使用 animal_drug_knowledge；\n"
         "知識庫找不到時才用 duckduckgo_search；\n"
         "數學計算使用 calculator。\n"
         "請以繁體中文回答。"
     )
+    system_prompt += GROUNDING_RULES
 
     # LangGraph create_react_agent
     graph = create_react_agent(

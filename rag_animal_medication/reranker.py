@@ -7,7 +7,7 @@ Reranker Module - BGE Reranker for Enhanced RAG Accuracy
 """
 
 from typing import List, Tuple
-from langchain.schema import Document
+from langchain_core.documents import Document
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
@@ -131,7 +131,7 @@ def rerank_documents(
     query: str,
     documents: List[Document],
     top_k: int = 3,
-    threshold: float = 0.0
+    threshold: float = float("-inf")
 ) -> List[Document]:
     """便捷函數：重排序文件（僅返回 Document，不包含分數）
     
@@ -139,7 +139,7 @@ def rerank_documents(
         query: 使用者查詢
         documents: FAISS 檢索到的文件列表
         top_k: 返回前 K 個最相關的文件
-        threshold: 最低相關性閾值
+        threshold: 最低相關性閾值（分數是未正規化的 logit，相關文件也可能為負，預設不過濾）
     
     Returns:
         重排序後的 Top-K 文件列表
@@ -155,7 +155,7 @@ def rerank_documents(
 if __name__ == "__main__":
     """測試 Reranker 功能"""
     
-    from langchain.schema import Document
+    from langchain_core.documents import Document
     
     print("="*60)
     print("🧪 Reranker 模組測試")

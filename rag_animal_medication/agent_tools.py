@@ -18,7 +18,8 @@ from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from langgraph.prebuilt import create_react_agent
 from pydantic import BaseModel, Field
 from chain import query_with_stats, clean_latex_symbols
-from config import AGENT_MODEL, LLM_TEMPERATURE
+from dose_guard import calculated, guard
+from config import AGENT_MODEL, LLM_MAX_TOKENS, LLM_TEMPERATURE
 
 
 # ============================================================================
@@ -192,7 +193,7 @@ def create_animal_drug_agent(
     print("🤖 建立 Agent 系統 (LangGraph)...")
 
     # LangGraph requires a ChatModel (tool-calling)
-    chat_llm = ChatOllama(model=model_name, temperature=temperature, num_ctx=8192)
+    chat_llm = ChatOllama(model=model_name, temperature=temperature, num_ctx=8192, num_predict=LLM_MAX_TOKENS)
 
     # Build tools list
     tools: List[BaseTool] = []
@@ -257,6 +258,12 @@ def query_agent(agent_executor, question: str) -> dict:
 
         answer = clean_latex_symbols(result.get("output", "無法獲得答案"))
         intermediate_steps = result.get("intermediate_steps", [])
+        # 計算機只會算，不算依據，除非算的是使用者自己給的劑量
+        outputs = [(action.tool == "calculator", str(obs)) for action, obs in intermediate_steps]
+        answer, dose_withheld = guard(
+            answer, question, "\n".join(obs for is_sum, obs in outputs if not is_sum),
+            calculated(question, [obs for is_sum, obs in outputs if is_sum]),
+        )
         num_steps = len(intermediate_steps)
 
         sources = []
@@ -306,6 +313,7 @@ def query_agent(agent_executor, question: str) -> dict:
                 "mode": "agent",
                 "tools_used": num_steps,
                 "num_sources": len(sources),
+                "dose_withheld": dose_withheld,
             },
             "success": True,
         }

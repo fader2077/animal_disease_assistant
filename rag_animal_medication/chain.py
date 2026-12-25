@@ -18,7 +18,8 @@ from langchain_community.vectorstores import FAISS
 from langchain_ollama import OllamaEmbeddings, OllamaLLM
 from langchain_core.prompts import PromptTemplate
 from langchain_core.documents import Document
-from config import EMBEDDING_MODEL, LLM_TEMPERATURE, PROMPT_TEMPLATE
+from config import EMBEDDING_MODEL, LLM_MAX_TOKENS, LLM_MODEL, LLM_TEMPERATURE, PROMPT_TEMPLATE
+from dose_guard import NOTICE, guard, unanswerable
 
 # 設定路徑
 FAISS_INDEX_PATH = "faiss_index"
@@ -103,7 +104,7 @@ def complete_template(template: str) -> str:
 
 
 def load_rag_chain(
-    model_name: str = "deepseek-r1:8b-llama-distill-q4_K_M",
+    model_name: str = LLM_MODEL,
     temperature: float = LLM_TEMPERATURE,
     retrieval_k: int = 5,
     custom_prompt: str = None,
@@ -143,7 +144,8 @@ def load_rag_chain(
     llm = OllamaLLM(
         model=model_name,
         temperature=temperature,
-        num_ctx=8192 + 1024 * max(0, retrieval_k - 5)  # 每張許可證最長約 1,400 字
+        num_ctx=8192 + 1024 * max(0, retrieval_k - 5),  # 每張許可證最長約 1,400 字
+        num_predict=LLM_MAX_TOKENS
     )
     
     # Step 4: 建立提示詞模板
@@ -212,13 +214,17 @@ def query_with_stats(
     source_docs = docs
     context = "\n\n".join(doc.page_content for doc in docs)
     prompt_text = qa_chain.prompt.format(context=context, question=question)
-    answer = qa_chain.llm.invoke(prompt_text)
+    # 只問劑量或停藥期而資料沒有記載時，不必問模型
+    answer = NOTICE if unanswerable(question, context) else qa_chain.llm.invoke(prompt_text)
     
     llm_time = time.time() - llm_start
     total_time = retrieval_time + rerank_time + llm_time
     
     # 清理答案中的 LaTeX 符號
-    answer = clean_latex_symbols(answer)
+    answer = clean_latex_symbols(answer) or "模型沒有在長度上限內答完，請再問一次。"
+
+    # 資料沒有的劑量與停藥期不給使用者看
+    answer, dose_withheld = guard(answer, question, context)
     
     # 建構完整提示詞（如果需要）
     full_prompt = prompt_text if return_full_prompt else None
@@ -233,7 +239,8 @@ def query_with_stats(
             "llm_time": round(llm_time, 3),
             "total_time": round(total_time, 3),
             "num_sources": len(source_docs),
-            "reranker_enabled": enable_reranker
+            "reranker_enabled": enable_reranker,
+            "dose_withheld": dose_withheld
         },
         "full_prompt": full_prompt
     }

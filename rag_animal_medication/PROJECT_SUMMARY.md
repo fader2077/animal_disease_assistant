@@ -116,7 +116,7 @@
 ### 模型配置
 
 ```yaml
-預設模型：deepseek-r1:8b-llama-distill-q4_K_M
+預設模型：qwen3:8b
 嵌入模型：bge-m3
 向量維度：1024（bge-m3）
 索引片段：16,769 個（chunk_size=256）
@@ -161,7 +161,7 @@ python -m venv venv
 pip install -r requirements.txt
 
 # 3. 下載 Ollama 模型
-ollama pull deepseek-r1:8b-llama-distill-q4_K_M
+ollama pull qwen3:8b
 ollama pull bge-m3
 
 # 4. 建立 FAISS 索引

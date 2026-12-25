@@ -13,13 +13,10 @@ ollama --version
 
 ### Step 2: 安裝模型
 ```bash
-# 回答問題的模型 (約 4.9GB)
-ollama pull deepseek-r1:8b-llama-distill-q4_K_M
-
 # 嵌入模型 (約 1.2GB)
 ollama pull bge-m3
 
-# 代理模式的模型 (約 5.2GB)
+# 回答問題與代理模式的模型 (約 5.2GB)
 ollama pull qwen3:8b
 ```
 
